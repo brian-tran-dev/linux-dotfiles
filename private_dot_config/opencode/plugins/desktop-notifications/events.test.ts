@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { belongsToClient, notificationFor } from "./events"
+import { belongsToClient, hasOutstandingWork, notificationFor } from "./events"
 
 describe("desktop notification events", () => {
   test("permission and question requests map to ask", () => {
@@ -26,5 +26,29 @@ describe("desktop notification events", () => {
     expect(belongsToClient("second", ["first", "second"], root)).toBe(true)
     expect(belongsToClient("child", ["first", "second"], root)).toBe(true)
     expect(belongsToClient("other", ["first", "second"], root)).toBe(false)
+  })
+  test("idle parents with running descendants or background jobs are not finished", () => {
+    const parents = new Map([["child", "root"], ["grandchild", "child"], ["sibling", "root"]])
+    const running = new Set(["grandchild"])
+    const jobs: { kind: string; status: string; childSessionID?: string }[] = []
+    const data = {
+      session: {
+        family: () => ["root", "child", "grandchild", "sibling"],
+        status: (id: string) => running.has(id) ? "running" : "idle",
+        get: (id: string) => ({ parentID: parents.get(id) }),
+      },
+      job: { list: () => jobs },
+    }
+    expect(hasOutstandingWork("root", data)).toBe(true)
+    expect(hasOutstandingWork("child", data)).toBe(true)
+    expect(hasOutstandingWork("sibling", data)).toBe(false)
+    running.clear()
+    jobs.push({ kind: "subagent", status: "running", childSessionID: "child" })
+    expect(hasOutstandingWork("root", data)).toBe(true)
+    expect(hasOutstandingWork("child", data)).toBe(false)
+    jobs.push({ kind: "shell", status: "running" })
+    expect(hasOutstandingWork("child", data)).toBe(true)
+    jobs.length = 0
+    expect(hasOutstandingWork("root", data)).toBe(false)
   })
 })

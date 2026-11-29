@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import net from "node:net"
-import { notificationFor, belongsToClient, type Notification } from "./events"
+import { notificationFor, belongsToClient, hasOutstandingWork, type Notification } from "./events"
 
 function send(path: string, notification: Notification): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -49,6 +49,9 @@ export default Plugin.define({
       const roots = context.ui.tabs.list().map(tab => tab.sessionID)
       if (route.type === "session") roots.push(route.sessionID)
       if (!belongsToClient(notification.sessionID, roots, id => context.data.session.root(id))) return
+      // An idle parent execution is not a finished task when a background job
+      // or descendant is still active. The later execution can notify on finish.
+      if (notification.event === "done" && hasOutstandingWork(notification.sessionID, context.data)) return
       const session = context.data.session.get(notification.sessionID)
       notification.title = session?.title ?? "OpenCode"
       // A short delay prevents flashes of transient permission/question state.
@@ -63,6 +66,9 @@ export default Plugin.define({
           const forms = context.data.session.form.list(notification.sessionID, context.location)
           if (forms && !forms.some(form => form.id === event.data.form.id)) return
         }
+        if (notification.event === "done" &&
+            (context.data.session.status(notification.sessionID) === "running" ||
+              hasOutstandingWork(notification.sessionID, context.data))) return
         void send(path, notification).catch(() => {
           if (warned || disposed) return
           warned = true

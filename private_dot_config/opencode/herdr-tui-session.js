@@ -1,7 +1,7 @@
 // installed by herdr
 // managed by herdr; reinstalling or updating the integration overwrites this file.
 // HERDR_INTEGRATION_ID=opencode-tui
-// HERDR_INTEGRATION_VERSION=13
+// HERDR_INTEGRATION_VERSION=14
 
 import net from "node:net";
 
@@ -414,6 +414,7 @@ function setup(api) {
   let retryIndex = 0;
   let nextSelectionAt = 0;
   let state = "idle";
+  let lastPublishedState;
   let retryTimer;
   const sessions = new Map();
   let blockers = new Map();
@@ -463,7 +464,20 @@ function setup(api) {
   }
 
   function publish() {
-    enqueue(blockers.size ? "blocked" : state);
+    lastPublishedState = effectiveState();
+    enqueue(lastPublishedState);
+  }
+
+  function effectiveState() {
+    if (!selected) return "idle";
+    if (blockers.size || state === "blocked") return "blocked";
+    if (state === "working") return "working";
+    // V2.3+ can finish the parent execution while its background jobs or
+    // descendants are still running. The pane remains busy for the whole tree.
+    if (api.data.job?.list(selected).some((job) => job.status === "running")) return "working";
+    if (api.data.session.family(selected).some((id) => id !== selected &&
+        root(id) === selected && api.data.session.status(id) === "running")) return "working";
+    return "idle";
   }
 
   function changeBlocker(id, kind, requestID, present) {
@@ -514,6 +528,7 @@ function setup(api) {
       generation += 1;
       retryIndex = 0;
       nextSelectionAt = 0;
+      lastPublishedState = undefined;
       blockers.clear();
       blockerChanges.clear();
       if (id) {
@@ -523,7 +538,7 @@ function setup(api) {
     if (!id) return;
     const blockersChanged = reconcileBlockers();
     if (Date.now() < nextSelectionAt) {
-      if (blockersChanged) publish();
+      if (blockersChanged || effectiveState() !== lastPublishedState) publish();
       return;
     }
     enqueue(undefined);

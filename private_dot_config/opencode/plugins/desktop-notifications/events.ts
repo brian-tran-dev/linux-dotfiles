@@ -42,3 +42,33 @@ export function notificationFor(event: any): Notification | undefined {
 export function belongsToClient(sessionID: string, roots: string[], rootOf: (id: string) => string) {
   return roots.some(root => root === sessionID || rootOf(root) === rootOf(sessionID))
 }
+
+type ActivityData = {
+  session: {
+    family(id: string): readonly string[]
+    status(id: string): string
+    get(id: string): { parentID?: string | null } | undefined
+  }
+  job?: {
+    list(id: string): readonly { kind: string; status: string; childSessionID?: string }[]
+  }
+}
+
+export function hasOutstandingWork(sessionID: string, data: ActivityData) {
+  // The subagent job that represents this session belongs to its parent.
+  // It must not suppress this subagent's own completion notification.
+  if (data.job?.list(sessionID).some(job => job.status === "running" &&
+      !(job.kind === "subagent" && job.childSessionID === sessionID))) return true
+
+  return data.session.family(sessionID).some(id => {
+    if (id === sessionID || data.session.status(id) !== "running") return false
+    const seen = new Set<string>()
+    let parent = data.session.get(id)?.parentID
+    while (parent && !seen.has(parent)) {
+      if (parent === sessionID) return true
+      seen.add(parent)
+      parent = data.session.get(parent)?.parentID
+    }
+    return false
+  })
+}

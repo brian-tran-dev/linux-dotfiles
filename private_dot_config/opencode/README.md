@@ -41,7 +41,7 @@ including when OpenCode uses a shared or remote server. It notifies for both
 active and background session tabs and their child sessions:
 
 - **Ask:** permission request or question/form; Linux Mint question sound.
-- **Finish:** successful execution; freedesktop completion sound.
+- **Finish:** successful execution with no outstanding background work; freedesktop completion sound.
 - **Error:** failed execution; Linux Mint error sound.
 
 Interruptions are silent. Provider error responses and prompt contents are not
