@@ -1,0 +1,8 @@
+{
+  "name": "local-opencode-container-info",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tui": "./tui.tsx"
+  }
+}

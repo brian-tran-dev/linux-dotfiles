@@ -64,6 +64,15 @@ plugins; no shared OpenCode server restart is needed for these CLI plugins.
 `service.json` contains a server password and is deliberately not tracked.
 Runtime sockets, session snapshots, caches and logs are not tracked either.
 
+## Shared Codex quota
+
+The Codex sidebar and prompt-footer status subscribe to one shared host service.
+It refreshes hourly, switching to two-minute refreshes for 15 minutes after each
+successful individual LLM response (including subagents). Containers receive
+only the private runtime socket/cache directory, mounted read-only, with no
+credentials or Codex executable required in the image.
+See [setup and one-time login](plugins/codex-usage/README.md).
+
 ## Herdr keys
 
 Prefix: **Ctrl+B**. Plain and Ctrl-modified aliases are provided for common
@@ -144,6 +153,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 ~/.config/kitty/test_local_links.py
 PYTHONDONTWRITEBYTECODE=1 python3 ~/.config/herdr/test_helpers.py
 PYTHONDONTWRITEBYTECODE=1 python3 ~/.config/opencode/tests/test_clipboard.py
 PYTHONDONTWRITEBYTECODE=1 python3 ~/.config/opencode/tests/test_notify.py
+PYTHONDONTWRITEBYTECODE=1 python3 ~/.config/opencode/tests/test_codex_usage.py
 bun test ~/.config/opencode/plugins/desktop-notifications/events.test.ts
+bun test ~/.config/opencode/plugins/codex-usage
 nvim --clean --headless -i NONE -n -l ~/.config/nvim/tests/kitty_scrollback.lua
 ```

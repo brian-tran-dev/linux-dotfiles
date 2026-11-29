@@ -15,8 +15,8 @@
 		"tps": true,
 		"scrollbar": true,
 		"thinking": "show",
-		"sidebar": "hide",
-		"verbosity": "high"
+    "sidebar": "hide",
+    "verbosity": "high"
 	},
 	"tabs": {
 		"indicators": "numbers"
@@ -25,10 +25,11 @@
 		"timeout": 30000
 	},
 	"plugins": [
-		"opencode-v2-cli-codex-usage@1.0.1",
 		"./herdr-opencode",
 		"-opencode.notifications",
-		"./plugins/desktop-notifications"
+		"./plugins/desktop-notifications",
+		"./plugins/container-info",
+		"./plugins/codex-usage"
 	],
 	"keybinds": {
 		"leader": "ctrl+t",
