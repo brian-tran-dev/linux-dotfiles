@@ -23,5 +23,5 @@ alias opencode="command env EDITOR=nvim VISUAL=nvim opencode"
 
 # Herdr and OpenCode
 alias hr="herdr"
-alias hr-stop="herdr stop server"
+alias hr-stop="herdr server stop"
 alias oc="opencode --standalone"

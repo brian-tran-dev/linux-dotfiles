@@ -75,7 +75,9 @@ fish_add_path -pP $BUN_INSTALL/bin
 
 # pnpm
 set -gx PNPM_HOME "$HOME/.local/share/pnpm"
-fish_add_path -pP "$PNPM_HOME"
+if test "$PATH[1]" != "$PNPM_HOME/bin"
+  set -gx PATH "$PNPM_HOME/bin" $PATH
+end
 # pnpm end
 
 # texlive

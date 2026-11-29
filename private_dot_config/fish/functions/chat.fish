@@ -7,36 +7,51 @@ function chat
         set opencode_args $argv[2..-1]
     end
 
+    set -l runtime_dir "$XDG_RUNTIME_DIR"
+    if test -z "$runtime_dir"
+        set runtime_dir /run/user/(id -u)
+    end
+    set -l usage_dir "$runtime_dir/opencode-codex-usage"
+
     set -l work_mount
     if not contains -- "$work_dir" \
             "$HOME/.config/opencode" \
             "$HOME/.local/share/opencode" \
             "$HOME/.local/state/opencode" \
             "$HOME/.cache/opencode" \
+            "$HOME/.gemini" \
             "$HOME/.config/nvim" \
             "$HOME/.local/share/nvim" \
             "$HOME/.local/state/nvim" \
             "$HOME/.cache/nvim" \
+            "$usage_dir" \
             "$HOME/.pyenv/versions/3.13.11"
         # Do not remount a read-only directory's descendants as writable.
-        if not string match --quiet -- "$HOME/.config/nvim/*" "$work_dir"; and not string match --quiet -- "$HOME/.pyenv/versions/3.13.11/*" "$work_dir"
+        if not string match --quiet -- "$HOME/.config/nvim/*" "$work_dir"; and not string match --quiet -- "$HOME/.pyenv/versions/3.13.11/*" "$work_dir"; and not string match --quiet -- "$usage_dir/*" "$work_dir"; and not string match --quiet -- "$HOME/.gemini/*" "$work_dir"
             set work_mount --mount "type=bind,src=$work_dir,dst=$work_dir"
         end
     end
 
-    set -l image localhost/opencode-dev:brian-personal-editor
+    set -l image localhost/opencode-dev:brian-personal
     if not podman image exists $image
-        echo "Build the prompt-editor image first:" >&2
-        echo 'podman build --network host --tag localhost/opencode-dev:brian-personal-editor "$HOME/.config/opencode/container"' >&2
+        echo "Build the development image with Neovim first:" >&2
+        echo 'make -C "$HOME/Project/me/dki-docker-images/oci-opencode" build-cache' >&2
         return 1
     end
 
-    set -l runtime_dir "$XDG_RUNTIME_DIR"
-    if test -z "$runtime_dir"
-        set runtime_dir /run/user/(id -u)
-    end
     set -l notify_dir "$runtime_dir/opencode-notify"
     set -l context_args
+    if command -q systemctl
+        systemctl --user start opencode-codex-usage.service
+    end
+    if test -d "$usage_dir"
+        set -a context_args \
+            --mount "type=bind,src=$usage_dir,dst=$usage_dir,ro" \
+            --env "OPENCODE_CODEX_USAGE_FILE=$usage_dir/status.json" \
+            --env "OPENCODE_CODEX_USAGE_SOCKET=$usage_dir/usage.sock"
+    else
+        echo "Warning: shared Codex usage cache is unavailable." >&2
+    end
     if command -q systemctl
         systemctl --user start opencode-notify.service
     end
@@ -91,13 +106,32 @@ function chat
         --mount "type=bind,src=$clipboard_dir,dst=$clipboard_dir,ro" \
         --env "OPENCODE_CLIPBOARD_SOCKET=$clipboard_dir/clipboard.sock"
 
-	HERDR_AGENT=opencode podman run \
+    # Container-only OAuth/config/history; never expose the desktop keyring or
+    # assume the host's ~/.gemini files contain its keyring-backed credentials.
+    set -l agy_dir "$HOME/.local/share/opencode-agy"
+    if not mkdir -p -m 700 -- "$agy_dir"
+        return 1
+    end
+
+    # The engine writes the authoritative ID before the entrypoint starts.
+    # Mount only this private directory, never the Podman/Docker control socket.
+    set -l container_dir (mktemp -d "$runtime_dir/opencode-container.XXXXXXXX")
+    if test $status -ne 0
+        return 1
+    end
+
+    HERDR_AGENT=opencode podman run \
         --rm --interactive --tty \
+        --cidfile "$container_dir/id" \
         --env TERM=xterm-256color \
         --env "HOME=$HOME" \
         --env EDITOR=nvim \
         --env VISUAL=nvim \
+        --env OPENCODE_CONTAINER_ENGINE=podman \
+        --env OPENCODE_CONTAINER_ID_FILE=/run/opencode-container/id \
         --network host \
+        --mount "type=bind,src=$container_dir,dst=/run/opencode-container,ro" \
+        --mount "type=bind,src=$agy_dir,dst=$HOME/.gemini" \
         --mount type=bind,src="$HOME/.config/opencode",dst="$HOME/.config/opencode" \
         --mount type=bind,src="$HOME/.local/share/opencode",dst="$HOME/.local/share/opencode" \
         --mount type=bind,src="$HOME/.local/state/opencode",dst="$HOME/.local/state/opencode" \
@@ -116,4 +150,11 @@ function chat
         --workdir "$work_dir" \
         --cpus=2 \
         $image $opencode_args
+    set -l run_status $status
+    # --rm normally removes the cidfile. Also handle failed container starts.
+    if test -f "$container_dir/id"
+        rm -- "$container_dir/id"
+    end
+    rmdir -- "$container_dir"
+    return $run_status
 end
