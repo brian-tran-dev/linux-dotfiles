@@ -15,6 +15,26 @@ pack.add({
 do
 	local ts = require("nvim-treesitter")
 
+	-- Self-repair: installed query dirs are symlinks into the plugin's runtime/queries.
+	-- If the plugin directory moves (e.g. lazy.nvim -> vim.pack), they dangle and
+	-- the language silently loses highlighting. Reinstall just those, in the background.
+	do
+		local qdir = vim.fs.joinpath(vim.fn.stdpath("data"), "site", "queries")
+		local broken = {}
+		if vim.uv.fs_stat(qdir) then
+			for name, kind in vim.fs.dir(qdir) do
+				local path = vim.fs.joinpath(qdir, name)
+				if kind == "link" and vim.uv.fs_stat(path) == nil then
+					broken[#broken + 1] = name
+				end
+			end
+		end
+		if #broken > 0 then
+			vim.notify("Repairing treesitter queries: " .. table.concat(broken, ", "))
+			ts.install(broken, { force = true })
+		end
+	end
+
 	-- Required baseline parsers
 	local required = {
 		"markdown",

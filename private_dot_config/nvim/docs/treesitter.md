@@ -7,6 +7,7 @@
 - On `FileType`, the buffer's parser is installed if available and highlighting is started.
 - `:TSInstallCurrent` / `<leader>001` installs the parser for the current buffer.
 - `:TSUpdate` runs automatically after nvim-treesitter is installed or updated.
+- On startup, query folders whose symlink no longer resolves (e.g. after the plugin directory moved) are reinstalled in the background.
 
 ## Textobjects (nvim-treesitter-textobjects `main`)
 - Select: `af`/`if` function, `ac`/`ic` class, `as` local scope (lookahead on).
