@@ -14,6 +14,12 @@ key.txt.age
 .config/herdr/session-snapshots/**
 .config/herdr/sessions/**
 .config/nvim/noice.log
+# Neovim: nested git repo, logs, and the md-render build output (rebuilt by scripts/bootstrap.sh)
+.config/nvim/.git
+.config/nvim/.git/**
+.config/nvim/.gitignore
+.config/nvim/**/*.log
+.config/nvim/pack-local/md-render/lib/*.so
 .config/fish/conf.d/fish_frozen_key_bindings.fish
 .config/systemd/user/default.target.wants/**
 .git-credentials

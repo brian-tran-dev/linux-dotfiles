@@ -32,29 +32,28 @@ local function focus_diagnostic(cb)
 	cb(buf)
 end
 
-local function show_diagnostic(locate_diagnostic)
+local function show_diagnostic(count)
 	return function()
 		close_diagnostic()
 
-		if locate_diagnostic ~= nil then
-			local x = locate_diagnostic()
-			if x == nil then
+		if count ~= nil then
+			-- vim.diagnostic.jump moves the cursor and returns the diagnostic (nil if none).
+			if vim.diagnostic.jump({ count = count }) == nil then
 				return
 			end
-			api.nvim_win_set_cursor(0, { x.lnum + 1, x.col })
 		end
 
 		_, d_win = vim.diagnostic.open_float()
 
 		focus_diagnostic(function(buf)
-			vim.keymap.set( "n", "<leader>dn", show_diagnostic(vim.diagnostic.get_next), { desc = "Next diagnostic error", buffer = buf })
-			vim.keymap.set( "n", "<leader>dp", show_diagnostic(vim.diagnostic.get_prev), { desc = "Next diagnostic error", buffer = buf })
+			vim.keymap.set( "n", "<leader>dn", show_diagnostic(1), { desc = "Next diagnostic", buffer = buf })
+			vim.keymap.set( "n", "<leader>dp", show_diagnostic(-1), { desc = "Previous diagnostic", buffer = buf })
 			vim.keymap.set( "n", "<leader>ds", "<nop>", { desc = "", buffer = buf })
 		end)
 	end
 end
 
-vim.keymap.set("n", "<leader>dn", show_diagnostic(vim.diagnostic.get_next), { desc = "Next diagnostic error" })
-vim.keymap.set("n", "<leader>dp", show_diagnostic(vim.diagnostic.get_prev), { desc = "Next diagnostic error" })
+vim.keymap.set("n", "<leader>dn", show_diagnostic(1), { desc = "Next diagnostic" })
+vim.keymap.set("n", "<leader>dp", show_diagnostic(-1), { desc = "Previous diagnostic" })
 vim.keymap.set("n", "<leader>ds", show_diagnostic(nil), { desc = "Show diagnostic" })
 

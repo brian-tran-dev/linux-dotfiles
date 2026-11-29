@@ -1,6 +1,3 @@
-return {
-	'hat0uma/csvview.nvim',
-	config = function()
-		require('csvview').setup()
-	end
-}
+require("config.pack").add({ "hat0uma/csvview.nvim" })
+
+require("csvview").setup()

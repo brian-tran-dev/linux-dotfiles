@@ -1,12 +1,14 @@
 {
 	"$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
 	"diagnostics": {
-		"globals": [ "vim" ]
+		"globals": [
+			"vim"
+		]
 	},
 	"workspace": {
 		"library": [
 			"/usr/local/share/nvim/runtime/",
-			"/home/tpakhoa/.local/share/nvim/lazy/"
+			"/home/tpakhoa/.local/share/nvim/site/pack/core/opt/"
 		]
 	}
 }

@@ -1,29 +1,11 @@
-return {
-	{
-		"ggandor/leap.nvim",
-		dependencies = { "tpope/vim-repeat" },
-		keys = {
-			{
-				"s",
-				"<Plug>(leap)",
-				mode = {'n', 'x', 'o'},
-				desc = "Leap current window",
-			},
-			{
-				"S",
-				"<Plug>(leap-from-window)",
-				mode = 'n',
-				desc = "Leap current window",
-			},
-		},
-	},
-	{
-		"kylechui/nvim-surround",
-		version = "^3.0.0", -- Use for stability; omit to use `main` branch for the latest features
-		event = "VeryLazy",
-		opts = {},
-	},
-	{
-		"wellle/targets.vim",
-	},
-}
+require("config.pack").add({
+	"tpope/vim-repeat",
+	"ggandor/leap.nvim",
+	{ "kylechui/nvim-surround", version = vim.version.range("3.*") },
+	"wellle/targets.vim",
+})
+
+vim.keymap.set({ "n", "x", "o" }, "s", "<Plug>(leap)", { desc = "Leap current window" })
+vim.keymap.set("n", "S", "<Plug>(leap-from-window)", { desc = "Leap other windows" })
+
+require("nvim-surround").setup({})

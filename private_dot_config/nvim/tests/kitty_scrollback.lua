@@ -9,8 +9,7 @@ vim.system = function(command, opts, callback)
 	captured = { command = command, text = opts.stdin }
 	callback({ code = 0 })
 end
-local plugin = dofile(root .. "/lua/plugins/kitty.lua")
-plugin.config()
+dofile(root .. "/lua/config/kitty_scrollback.lua").setup()
 assert(options.paste_window.yank_register_enabled == false)
 local buffer = vim.api.nvim_create_buf(false, true)
 vim.api.nvim_set_current_buf(buffer)

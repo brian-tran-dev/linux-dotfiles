@@ -1,19 +1,12 @@
-return {
-	{
-		"kristijanhusak/vim-dadbod-ui",
-		dependencies = {
-			{ "tpope/vim-dadbod", lazy = true },
-			{ "kristijanhusak/vim-dadbod-completion", ft = { "sql", "mysql", "plsql" }, lazy = true },
-		},
-		cmd = { "DBUI", "DBUIToggle", "DBUIAddConnection", "DBUIFindBuffer" },
+-- Must be set before vim-dadbod-ui loads.
+vim.g.db_ui_use_nerd_fonts = 1
+vim.g.db_ui_save_location = vim.fn.stdpath("data") .. "/dadbod_ui"
 
-		keys = {
-			{ "<leader>dd", "<cmd>DBUIToggle<CR>", desc = "DBUI Toggle" },
-			{ "<leader>dw", "<Plug>(DBUI_SaveQuery)", desc = "DBUI Save Query" },
-		},
-		init = function()
-			vim.g.db_ui_use_nerd_fonts = 1
-			vim.g.db_ui_save_location = vim.fn.stdpath("data") .. "/dadbod_ui"
-		end,
-	},
-}
+require("config.pack").add({
+	"tpope/vim-dadbod",
+	"kristijanhusak/vim-dadbod-completion", -- blink.cmp source "dadbod" (see lsp.lua)
+	"kristijanhusak/vim-dadbod-ui",
+})
+
+vim.keymap.set("n", "<leader>dd", "<Cmd>DBUIToggle<CR>", { desc = "DBUI Toggle" })
+vim.keymap.set("n", "<leader>dw", "<Plug>(DBUI_SaveQuery)", { desc = "DBUI Save Query" })

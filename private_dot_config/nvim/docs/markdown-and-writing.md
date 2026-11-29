@@ -1,0 +1,18 @@
+# Markdown & Writing
+
+## md-render (pack-local, replaces render-markdown.nvim)
+- Renders headings, checkboxes, bullets, code blocks, quotes/callouts, horizontal rules, link icons and aligned tables in all modes.
+- Checkbox states: `[ ]`/`[.]` unchecked, `[x]`/`[o]` checked, `[-]` due.
+- Table columns align using the visible width after hidden markup (`**`, backticks, link URLs), including CJK/emoji.
+- Only visible lines are rendered; table layout re-runs at most every 120 ms while typing; cursor moves do no layout work.
+- Rust core (`pack-local/md-render/lib/libmd_render_core.so`) with an identical pure-Lua fallback.
+- `<leader>.tm` / `:MdRenderToggle` toggle, `:MdRenderInfo` shows the active backend, `:MdRenderBuild` rebuilds the Rust library (temp build dir, removed afterwards).
+- Details: [../pack-local/md-render/specs/index.md](../pack-local/md-render/specs/index.md).
+
+## Formatting
+- Markdown is formatted with prettier (`<leader>rf`), see [formatting.md](formatting.md).
+
+## Writer mode
+- vim-pencil soft wrap is enabled from `ftplugin/markdown.lua`, `text.lua`, `typst.lua` and `tex.lua`.
+- `<leader>.tp` toggles pencil in those filetypes.
+- TeX: `<leader>.c` saves and compiles with `lualatex`; twilight focus mode is enabled.

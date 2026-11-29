@@ -15,9 +15,19 @@ if vim.fn.filereadable("/run/.containerenv") == 1 then
 	}
 end
 
--- bootstrap lazy.nvim, LazyVim and your plugins
-require("config.lazy")
+vim.g.mapleader = " "
+
+-- Built-in message/cmdline UI (ui2) and LSP progress; set up before plugins so
+-- startup messages already go through it.
+require("config.ui")
+
+-- Plugins: built-in vim.pack. Every file in lua/plugins/ is sourced alphabetically.
+local pack = require("config.pack")
+pack.add_local("core") -- shared helpers for pack-local plugins
+pack.load_all()
+
 require("config.diagnostic")
+require("config.fold")
 
 opt.clipboard = "unnamedplus"
 opt.number = true
