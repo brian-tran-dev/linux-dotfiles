@@ -116,6 +116,12 @@ function M.apply()
 	set("DiffViewInfoHash", { link = "Identifier" })
 	set("DiffViewInfoDim", { link = "Comment" })
 	set("DiffViewInfoSection", { link = "Title" })
+	-- <leader>/ help
+	set("DiffViewHelpTitle", { link = "Title" })
+	set("DiffViewHelpGroup", { link = "DiffViewInfoSection" })
+	set("DiffViewHelpHere", { link = "DiffViewInfoLabel" })
+	set("DiffViewHelpKey", { link = "Special" })
+	set("DiffViewHelpHint", { link = "Comment" })
 	-- winbar panel number
 	set("DiffViewPanelNumber", { link = "Title" })
 end

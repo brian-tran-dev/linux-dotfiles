@@ -174,6 +174,47 @@ H.test("sticky header closes with the side menu", function()
 	api.nvim_win_set_cursor(rt.layout.side_win, { 2, 0 })
 end)
 
+-- <leader>/ help: capture the context it opens with
+local help = require("diff_view.help")
+local help_ctx
+do
+	local orig_open = help.open
+	help.open = function(ctx)
+		help_ctx = ctx
+		return orig_open(ctx)
+	end
+end
+
+--- Keys the help lists that are not mapped where they should be. `where` maps a
+--- group id to the buffers its keys must be mapped on.
+local function help_unmapped(where)
+	local missing = {}
+	for _, g in ipairs(help.content(help_ctx).keys) do
+		for _, r in ipairs(g.rows) do
+			for _, k in ipairs(r.keys or {}) do
+				for _, b in ipairs(where[g.id] or {}) do
+					if not keys.has(b, "n", k) then
+						missing[#missing + 1] = ("%s %s (buf %d)"):format(g.id, k, b)
+					end
+				end
+			end
+		end
+	end
+	return missing
+end
+
+local function help_missing_commands()
+	local missing = {}
+	for _, g in ipairs(help.content(help_ctx).commands) do
+		for _, r in ipairs(g.rows) do
+			if vim.fn.exists(":" .. r.cmd) ~= 2 then
+				missing[#missing + 1] = r.cmd
+			end
+		end
+	end
+	return missing
+end
+
 local function row_of(name)
 	for i, l in ipairs(rows()) do
 		if l:find(name, 1, true) then
@@ -286,12 +327,34 @@ H.test("<leader>ff picks among the tree's files (commit sessions)", function()
 	H.check("a.lua again", wait_entry("src/a.lua"))
 end)
 
+H.test("<leader>/ help in a commit session", function()
+	local _, rt = state()
+	api.nvim_set_current_win(rt.layout.side_win)
+	feed(" /")
+	H.check("opens from the tree", help.is_open() and help_ctx.panel == "tree" and help_ctx.kind == "commit", help_ctx)
+	H.check("panel names", vim.deep_equal(help_ctx.panels, { "Files", "diff" }), help_ctx.panels)
+	H.check("editable single view", help_ctx.editable == true and help_ctx.view == "single")
+	local tree, views = { rt.tv.buf }, rt.view:buffers()
+	local missing = help_unmapped({ tree = tree, panel = vim.list_extend({ rt.tv.buf }, views), diff = views, deleted = views })
+	H.check("every listed key is mapped", #missing == 0, missing)
+	H.check("every listed command exists", #help_missing_commands() == 0, help_missing_commands())
+	feed(" /")
+	H.check("<leader>/ closes it", not help.is_open() and api.nvim_get_current_win() == rt.layout.side_win)
+	api.nvim_set_current_win(rt.layout:panes()[1])
+	feed(" /")
+	H.check("from the diff pane: diff keys first", help.is_open() and help_ctx.panel == "diff" and help.content(help_ctx).keys[1].id == "diff")
+	help.close()
+end)
+
 H.test(":diffToggle hides and restores with state and marks", function()
 	local _, rt = state()
+	session.help()
+	H.check("help open before hiding", help.is_open())
 	marks.mark(repo, { rt.entry })
 	vim.cmd("DiffToggle")
 	local st, rt2 = state()
 	H.check("hidden", rt2 == nil and st ~= nil)
+	H.check("hiding closes the help", not help.is_open())
 	H.check("back in origin tab", api.nvim_get_current_tabpage() == origin_tab)
 	H.check("local commands removed", vim.fn.exists(":DEnd") == 0)
 	H.check("dend abbreviation removed", vim.fn.maparg("dend", "c", true) == "")
@@ -369,6 +432,13 @@ H.test("conflict session", function()
 	H.check("accept keys mapped", keys.has(view_bufs[1], "n", "<leader>ao"))
 	H.check("no <leader>ff in conflict sessions", not keys.has(view_bufs[1], "n", "<leader>ff") and not keys.has(rt.tv.buf, "n", "<leader>ff"))
 	api.nvim_set_current_win(rt.layout:panes()[1])
+	feed(" /")
+	H.check("help from a conflict pane", help.is_open() and help_ctx.panel == "conflict" and help_ctx.kind == "conflict")
+	local cmissing = help_unmapped({ conflict = view_bufs, panel = vim.list_extend({ rt.tv.buf }, view_bufs), tree = { rt.tv.buf } })
+	H.check("conflict: every listed key is mapped", #cmissing == 0, cmissing)
+	H.check("conflict: every listed command exists", #help_missing_commands() == 0, help_missing_commands())
+	help.close()
+	api.nvim_set_current_win(rt.layout:panes()[1])
 	api.nvim_win_set_cursor(0, { 2, 0 })
 	feed(" ao")
 	local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -404,6 +474,14 @@ H.test("log session", function()
 	H.check("newest commit first", rt.entry and rt.entry.commit.subject == "second", rt.entry and rt.entry.commit)
 	H.check("log commands: no :DNow", vim.fn.exists(":DNow") == 0 and vim.fn.exists(":DInfo") == 2)
 	H.check("no <leader>ff in history sessions", not keys.has(rt.log_buf, "n", "<leader>ff"))
+	api.nvim_set_current_win(rt.layout.side_win)
+	feed(" /")
+	H.check("help from the history list", help.is_open() and help_ctx.panel == "log" and help_ctx.kind == "log" and help_ctx.editable == false)
+	local lviews = rt.view:buffers()
+	local lmissing = help_unmapped({ log = { rt.log_buf }, panel = vim.list_extend({ rt.log_buf }, lviews), diff = lviews })
+	H.check("history: every listed key is mapped", #lmissing == 0, lmissing)
+	H.check("history: every listed command exists", #help_missing_commands() == 0, help_missing_commands())
+	help.close()
 	-- the cursor wandered to another commit; reopening the menu brings it back to the shown one
 	local side = rt.layout.side_win
 	api.nvim_win_set_cursor(side, { api.nvim_buf_line_count(rt.log_buf), 0 })

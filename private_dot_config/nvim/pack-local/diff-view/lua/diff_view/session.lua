@@ -161,6 +161,9 @@ local function map_common(buf, real)
 			M.find_file()
 		end, { desc = "Find changed file", check = check })
 	end
+	keys.map(buf, "n", "<leader>/", function()
+		M.help()
+	end, { desc = "diff-view: keys and commands", check = check })
 end
 
 local function is_real(buf)
@@ -1259,6 +1262,9 @@ local function teardown()
 	pcall(function()
 		require("diff_view.info").close()
 	end)
+	pcall(function()
+		require("diff_view.help").close()
+	end)
 	close_view()
 	if rt.tv then
 		rt.tv:destroy()
@@ -1417,6 +1423,49 @@ function M.info()
 		commit = rt.log and rt.log:current() or nil,
 		conflict_files = rt.files,
 		view = state.view_mode,
+	})
+end
+
+--- Panel names in number order, as the winbars show them.
+local function panel_names()
+	local names = { KIND_TITLE[state.kind] }
+	local n = #rt.layout:panes()
+	if rt.view_kind == "conflict" then
+		vim.list_extend(names, n >= 3 and { "ours", "result", "theirs" } or { "file" })
+	elseif rt.view_kind == "diff" and n >= 2 then
+		vim.list_extend(names, { "old", "new" })
+	elseif rt.view_kind == "pane" and state.cursor_kind == "dir" then
+		names[#names + 1] = "folder summary"
+	else
+		names[#names + 1] = "diff"
+	end
+	return names
+end
+
+--- `<leader>/`: the keys that work here (this panel's first), then the commands.
+function M.help()
+	if not rt then
+		return
+	end
+	local help = require("diff_view.help")
+	if help.is_open() then
+		return help.close()
+	end
+	local win = api.nvim_get_current_win()
+	local panel = "pane"
+	if win == rt.layout.side_win then
+		panel = state.kind == "log" and "log" or "tree"
+	elseif rt.view_kind == "diff" or rt.view_kind == "conflict" then
+		panel = rt.view_kind
+	end
+	help.open({
+		kind = state.kind,
+		view = state.view_mode,
+		panel = panel,
+		-- the single view puts your real file in the pane only for working changes
+		editable = state.kind == "commit" and state.comparison.mode == "working",
+		panels = panel_names(),
+		title = ("diff-view · %s · %s view"):format(comparison_label(), state.view_mode),
 	})
 end
 

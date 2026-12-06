@@ -15,6 +15,7 @@ Status: implemented (Lua UI, Rust diff engine and branch index with a Lua fallba
 - [multi-view.md](multi-view.md) — JetBrains-style side-by-side panes with a connector gutter and synced scrolling.
 - [conflicts.md](conflicts.md) — `:diffConflict`: single view (edit in place + accept) and three-pane view (accept only).
 - [diff-log.md](diff-log.md) — `:diffLog`: file history list with author, dates and containing branches.
+- [help.md](help.md) — `<leader>/`: modal with the keys that work here, then the available commands, with hints.
 - [info.md](info.md) — `:dinfo`: branch/commit info float with sections, soft wrap and markdown-highlighted bodies.
 - [diff-engine.md](diff-engine.md) — the Rust diff engine: algorithms, incremental updates, FFI protocol, Lua fallback.
 - [branch-index.md](branch-index.md) — which branches contain each commit, in one pass, ordered by branch recency.

@@ -24,6 +24,7 @@
 - Folder summary bars: `DiffViewBarAdd`, `DiffViewBarDelete`.
 - History list: `DiffViewLogHash`, `DiffViewLogAuthor`, `DiffViewLogDate`, `DiffViewLogBranch`.
 - Copy modal: `DiffViewModalSelected`.
+- Help modal (`<leader>/`): `DiffViewHelpTitle`, `DiffViewHelpGroup`, `DiffViewHelpHere`, `DiffViewHelpKey`, `DiffViewHelpHint`.
 - Override any of them with `nvim_set_hl` after setup.
 
 ## Loader
