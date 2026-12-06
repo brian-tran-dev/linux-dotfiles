@@ -19,7 +19,7 @@ local state
 local function tree_rows()
 	return {
 		{ "j / k", "move; the main area shows the row under the cursor", "a folder shows its summary" },
-		{ "<CR> / l", "folder: expand or collapse · file: focus the diff", keys = { "<CR>", "l", "<Right>" } },
+		{ "<CR> / l / o", "folder: expand or collapse · file: focus the diff", keys = { "<CR>", "l", "o", "<Right>" } },
 		{ "h", "jump to the parent folder", keys = { "h", "<Left>" } },
 		{ "<leader>j / <leader>k", "next / previous sibling", "on a file: its folder's siblings", keys = { "<leader>j", "<leader>k" } },
 		{ "ca", "collapse every other folder", "keeps this one as it is", keys = { "ca" } },

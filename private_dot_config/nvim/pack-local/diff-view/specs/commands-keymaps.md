@@ -30,7 +30,7 @@
 
 ## Side menu — file tree (`:diffCommit`, `:diffConflict`)
 - `j` / `k`, `<Down>` / `<Up>` — move; the main area previews the file, or shows a folder summary on a folder.
-- `<CR>`, `l`, `<Right>` — on a folder: expand / collapse. On a file: focus the diff pane.
+- `<CR>`, `l`, `o`, `<Right>` — on a folder: expand / collapse. On a file: focus the diff pane.
 - `h`, `<Left>` — jump to the parent folder (from any row).
 - `<leader>j` / `<leader>k` — on a folder: next / previous sibling. On a file: next / previous sibling of its parent folder.
 - `ca` — collapse every other folder, keeping this folder and its children as they are (on a file: acts on its parent folder).
@@ -38,7 +38,7 @@
 - `y` — copy-path modal (see [copy-path.md](copy-path.md)).
 - `mv` / `md` — mark / unmark the file, or every file in the folder, as read.
 - `mc` — clear all marks. `ma` — mark every file.
-- Insert and edit keys (`i a o I A O c C s S x X d D p P r R J u <C-r>`) are no-ops: the side menu cannot be edited at all.
+- Insert and edit keys (`i a I A O c C s S x X d D p P r R J u <C-r>`) are no-ops: the side menu cannot be edited at all. (`o` expands / collapses in the file tree; in the history list it stays a no-op.)
 
 ## Side menu — history list (`:diffLog`)
 - `j` / `k`, `<Down>` / `<Up>` — move line by line; the diff follows the commit under the cursor.

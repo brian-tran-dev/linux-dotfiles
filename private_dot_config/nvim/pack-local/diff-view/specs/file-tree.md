@@ -19,7 +19,7 @@
 - On a folder: the main area shows the folder summary (below).
 - `<leader>j` / `<leader>k`: on a folder → next / previous row with the same parent (files or folders), skipping over its contents; on a file → next / previous sibling of its parent folder. At the end of the list nothing happens.
 - `h` / `<Left>` from any row: jump to the parent folder row; on a top-level row nothing happens.
-- `<CR>` / `l` / `<Right>`: on a folder, expand or collapse it; on a file, focus the diff pane.
+- `<CR>` / `l` / `o` / `<Right>`: on a folder, expand or collapse it; on a file, focus the diff pane.
 
 ## Folding the tree
 - `ca`: collapse every folder except this folder's ancestors (kept open so it stays visible) and this folder's own subtree, whose expanded/collapsed state is kept as it was. On a file, acts on its parent folder.

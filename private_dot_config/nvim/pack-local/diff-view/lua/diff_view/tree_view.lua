@@ -482,7 +482,8 @@ function TV:copy()
 	require("diff_view.copy").open(self.win, self.root, n.path, n.kind == "dir")
 end
 
-local NOOP = { "i", "a", "o", "I", "A", "O", "c", "C", "s", "S", "x", "X", "d", "D", "p", "P", "r", "R", "J", "u", "<C-r>" }
+-- `o` is not here: like `l` and `<CR>` it expands / collapses a folder
+local NOOP = { "i", "a", "I", "A", "O", "c", "C", "s", "S", "x", "X", "d", "D", "p", "P", "r", "R", "J", "u", "<C-r>" }
 
 function TV:map_keys()
 	local buf = self.buf
@@ -492,15 +493,11 @@ function TV:map_keys()
 	for _, k in ipairs(NOOP) do
 		keys.map(buf, "n", k, function() end, { desc = "diff-view: read-only" })
 	end
-	map("<CR>", function()
-		self:toggle_or_open()
-	end, "Expand/collapse folder or open diff")
-	map("l", function()
-		self:toggle_or_open()
-	end, "Expand/collapse folder or open diff")
-	map("<Right>", function()
-		self:toggle_or_open()
-	end, "Expand/collapse folder or open diff")
+	for _, lhs in ipairs({ "<CR>", "l", "o", "<Right>" }) do
+		map(lhs, function()
+			self:toggle_or_open()
+		end, "Expand/collapse folder or open diff")
+	end
 	map("h", function()
 		self:to_parent()
 	end, "Parent folder")
