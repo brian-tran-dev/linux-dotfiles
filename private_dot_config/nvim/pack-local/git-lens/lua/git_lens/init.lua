@@ -56,8 +56,11 @@ M.config = vim.deepcopy(defaults)
 ---@type table<integer, GitLensBufState>
 local state = {}
 
+-- Buffers paused by another plugin (diff-view shows its own decorations there).
+local paused = {} ---@type table<integer, true>
+
 local function eligible(buf)
-	if not api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then
+	if paused[buf] or not api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then
 		return false
 	end
 	local name = api.nvim_buf_get_name(buf)
@@ -561,6 +564,28 @@ function M.disable()
 	for buf in pairs(state) do
 		clear(buf, true)
 		detach(buf)
+	end
+end
+
+--- Hide blame lines for `buf` until resume(buf) (used by diff-view panes).
+---@param buf integer
+function M.pause(buf)
+	paused[buf] = true
+	if state[buf] then
+		clear(buf, true)
+		detach(buf)
+	end
+end
+
+--- Undo pause(buf); re-attaches when the buffer is shown and git-lens is enabled.
+---@param buf integer
+function M.resume(buf)
+	if not paused[buf] then
+		return
+	end
+	paused[buf] = nil
+	if M.config.enabled and api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0 then
+		attach(buf)
 	end
 end
 

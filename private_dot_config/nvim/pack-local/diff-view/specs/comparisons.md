@@ -1,0 +1,48 @@
+# Comparisons
+
+## Default: working changes (`:diffCommit`, `:dwork`)
+- Shows everything not committed yet: staged, unstaged and untracked files, each compared `HEAD` → working tree (the file as it is on disk, or the loaded buffer if it has unsaved edits).
+- Files ignored by `.gitignore` are never listed.
+- The right side is your working tree, so it is editable in both view modes.
+
+## `:dnow`
+- `HEAD` against its first parent; for the first commit of a repository, against an empty tree.
+- Both sides are read-only.
+
+## `:dcmp <a> <b>`
+- Direct comparison `<a>` (left / old) → `<b>` (right / new), like `git diff <a> <b>`.
+- `<a>` and `<b>` accept anything git resolves to a commit: branches, remote branches, tags, hashes, `HEAD~3`.
+- Completion offers local branches, remote branches, tags and the 50 most recent commits (short hash).
+- Exactly two arguments; otherwise the usage line is shown.
+- Both sides are read-only.
+
+## Status letters — working changes (two columns, like lazygit)
+- First column = staged (`HEAD` → index), second column = unstaged (index → working tree); a space means no change in that column.
+- `M` modified, `A` added, `D` deleted, `R` renamed or moved, `T` type changed (e.g. file ↔ symlink).
+- `??` untracked (new file never added).
+- Examples: `M ` staged, ` M` unstaged, `MM` both, `A ` new staged file, `RM` staged rename then edited, ` R` moved but not staged yet.
+- Colours: first column green (staged), second column red (unstaged), `??` red.
+
+## Status letters — commit comparisons (one column)
+- `:dnow`, `:dcmp` and `:diffLog` have no staging, so one letter: `M`, `A`, `D`, `R`, `T`.
+
+## Renames and moves
+- One letter `R` for both a new name and a new folder, like lazygit.
+- The row shows the new path with `← old/path` after it (dimmed); the diff compares the old file to the new one, so edits made together with the move are shown.
+- Detection uses git's default similarity (50%).
+- Unstaged moves (file moved on disk, not added yet) are also shown as ` R`: listing uses a temporary copy of the index in which untracked files are marked intent-to-add (see [git-access.md](git-access.md)). Your real index is never modified.
+
+## How the lists are built
+- Staged column: `git diff --cached -M --name-status -z` on the real index.
+- Unstaged column: `git diff -M --name-status -z` on the temporary index (untracked files from `git ls-files -o --exclude-standard -z` marked intent-to-add).
+- Line counts (`+N −M`): `git diff HEAD -M --numstat -z` on the temporary index.
+- Commit comparisons: `git diff -M --name-status -z <a> <b>` and `--numstat -z`.
+- All commands run asynchronously; the tree appears when the name list is ready and counts fill in after.
+
+## Special files
+- Binary files: no text diff; the main pane shows "Binary file" with old and new sizes.
+- Submodules: the main pane shows the old and new submodule commit.
+- Symlinks: the link target is diffed as a one-line text.
+- Very large files (default > 10 MB on either side): "File too large to diff" with sizes; above 1,000 changed lines in one block, word-level highlights are skipped for that block (line highlights stay).
+- Deleted files: the old content is shown read-only, all lines marked deleted.
+- Added and untracked files: the whole file is marked added; editable when it is in the working tree.

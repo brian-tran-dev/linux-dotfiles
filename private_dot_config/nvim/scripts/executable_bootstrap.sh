@@ -6,7 +6,7 @@
 #   ~/.config/nvim/scripts/bootstrap.sh
 #
 # Steps: check requirements -> install plugins (lockfile revisions) ->
-# treesitter parsers -> Mason tools -> blink.cmp binary -> md-render Rust core
+# treesitter parsers -> Mason tools -> blink.cmp binary -> md-render and diff-view Rust cores
 # -> kitty path check -> tests + headless startup.
 set -uo pipefail
 
@@ -48,7 +48,7 @@ need cc "C compiler (treesitter parsers)" "sudo apt install build-essential"
 need curl "curl" "sudo apt install curl"
 need tar "tar" "sudo apt install tar"
 need unzip "unzip (Mason)" "sudo apt install unzip"
-need cargo "cargo/rustc (md-render, tree-sitter CLI)" "sudo apt install cargo   # or rustup: https://rustup.rs"
+need cargo "cargo/rustc (md-render, diff-view, tree-sitter CLI)" "sudo apt install cargo   # or rustup: https://rustup.rs"
 need node "node (Mason JS servers/formatters)" "sudo apt install nodejs npm"
 need npm "npm (Mason JS servers/formatters)" "sudo apt install npm"
 need rg "ripgrep (picker grep)" "sudo apt install ripgrep"
@@ -75,7 +75,7 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-bold "2. Plugins, parsers, Mason, blink.cmp, md-render"
+bold "2. Plugins, parsers, Mason, blink.cmp, md-render, diff-view"
 # Starting Neovim runs init.lua: vim.pack installs every plugin at its
 # nvim-pack-lock.json revision on the first vim.pack call (no prompt here).
 cd "$CONFIG" || exit 1
@@ -100,9 +100,9 @@ fi
 # ---------------------------------------------------------------------------
 bold "4. Tests"
 failed=0
-tests=("$CONFIG"/tests/*.lua "$CONFIG"/pack-local/md-render/tests/run_all.lua)
+tests=("$CONFIG"/tests/*.lua "$CONFIG"/pack-local/md-render/tests/run_all.lua "$CONFIG"/pack-local/diff-view/tests/run_all.lua)
 for f in "$CONFIG"/pack-local/*/tests/*.lua; do
-	case "$f" in */md-render/*) continue ;; esac # md-render runs through run_all.lua
+	case "$f" in */md-render/* | */diff-view/*) continue ;; esac # these run through their run_all.lua
 	tests+=("$f")
 done
 for t in "${tests[@]}"; do

@@ -1,0 +1,1265 @@
+-- The one diff-view session (specs/sessions.md): start / replace / hide / restore /
+-- end, file selection, content loading, view switching, session-local commands/keys.
+local api = vim.api
+local uv = vim.uv
+local config = require("diff_view.config")
+local util = require("diff_view.util")
+local git = require("diff_view.git")
+local keys = require("diff_view.keys")
+local marks = require("diff_view.marks")
+
+local M = {}
+
+-- Persisted while hidden (small): see sessions.md "Kept while hidden".
+---@type table|nil
+local state = nil
+-- Runtime, only while shown.
+---@type table|nil
+local rt = nil
+
+local KIND_TITLE = { commit = "Files", conflict = "Conflicts", log = "History" }
+
+local function opts()
+	return config.options
+end
+
+----------------------------------------------------------------------------------------
+-- Helpers
+----------------------------------------------------------------------------------------
+
+local function current_file_dir()
+	local buf = api.nvim_get_current_buf()
+	local name = api.nvim_buf_get_name(buf)
+	if vim.bo[buf].buftype == "" and name ~= "" and not name:match("^%w+://") then
+		return vim.fs.dirname(name), name
+	end
+	return uv.cwd(), nil
+end
+
+local function is_session_win(win)
+	return rt ~= nil and rt.layout ~= nil and rt.layout:owns(win or api.nvim_get_current_win())
+end
+
+local function in_session()
+	return is_session_win(api.nvim_get_current_win())
+end
+
+local function has_nul(s)
+	return s ~= nil and s:sub(1, 8000):find("\0", 1, true) ~= nil
+end
+
+local function comparison_label()
+	local c = state.comparison
+	if state.kind == "conflict" then
+		return "conflicts"
+	elseif state.kind == "log" then
+		return "history"
+	elseif c.mode == "now" then
+		return "HEAD~1 → HEAD"
+	elseif c.mode == "cmp" then
+		return c.a .. " → " .. c.b
+	end
+	return "HEAD → working tree"
+end
+
+----------------------------------------------------------------------------------------
+-- Content cache (memory only, LRU by bytes, keyed by immutable blob ids / specs)
+----------------------------------------------------------------------------------------
+
+local cache = { map = {}, order = {}, bytes = 0 }
+
+local function cache_get(key)
+	local v = cache.map[key]
+	if v then
+		for i, k in ipairs(cache.order) do
+			if k == key then
+				table.remove(cache.order, i)
+				break
+			end
+		end
+		cache.order[#cache.order + 1] = key
+	end
+	return v
+end
+
+local function cache_put(key, value)
+	if cache.map[key] then
+		return
+	end
+	local cap = opts().cache_mb * 1024 * 1024
+	if #value > cap / 4 then
+		return
+	end
+	cache.map[key] = value
+	cache.order[#cache.order + 1] = key
+	cache.bytes = cache.bytes + #value
+	while cache.bytes > cap and #cache.order > 1 do
+		local old = table.remove(cache.order, 1)
+		cache.bytes = cache.bytes - #(cache.map[old] or "")
+		cache.map[old] = nil
+	end
+end
+
+local function cache_clear()
+	cache = { map = {}, order = {}, bytes = 0 }
+end
+
+--- Contents for a cat-file spec; cached when `id` (blob id) is known.
+local function load_blob(spec, id, cb)
+	if not spec then
+		return cb(nil)
+	end
+	local key = id or nil
+	if key then
+		local hit = cache_get(key)
+		if hit then
+			return cb(hit)
+		end
+	end
+	rt.catfile:get(spec, function(content)
+		if content and key then
+			cache_put(key, content)
+		end
+		cb(content)
+	end)
+end
+
+----------------------------------------------------------------------------------------
+-- Keys shared by every session buffer
+----------------------------------------------------------------------------------------
+
+local function focus_panel(n)
+	if not rt then
+		return
+	end
+	if n == 1 and not rt.layout:side_open() then
+		M.toggle_side(true)
+		return
+	end
+	local panels = rt.layout:panels()
+	local w = panels[n]
+	if w and api.nvim_win_is_valid(w) then
+		api.nvim_set_current_win(w)
+	end
+end
+
+local function map_common(buf, real)
+	local check = real and in_session or nil
+	keys.map(buf, { "n", "v", "i" }, "<C-s>", function()
+		if api.nvim_get_mode().mode:sub(1, 1) == "i" then
+			vim.cmd("stopinsert")
+		end
+		M.toggle_side()
+	end, { desc = "diff-view: toggle side menu", check = check })
+	for n = 1, 9 do
+		keys.map(buf, "n", "<leader>" .. n, function()
+			focus_panel(n)
+		end, { desc = "diff-view: panel " .. n, check = check })
+	end
+end
+
+local function is_real(buf)
+	return vim.bo[buf].buftype == "" and api.nvim_buf_get_name(buf) ~= ""
+end
+
+-- git-lens draws blame lines as virtual lines; pause it for real buffers shown in
+-- session panes so they don't mix with deleted lines or break side-by-side alignment.
+local function lens_pause(buf)
+	if not (rt and buf and api.nvim_buf_is_valid(buf)) then
+		return
+	end
+	local ok, lens = pcall(require, "git_lens")
+	if ok and lens.pause then
+		lens.pause(buf)
+		rt.lens_paused = rt.lens_paused or {}
+		rt.lens_paused[buf] = true
+	end
+end
+
+local function lens_resume_all()
+	if not (rt and rt.lens_paused) then
+		return
+	end
+	local ok, lens = pcall(require, "git_lens")
+	for buf in pairs(rt.lens_paused) do
+		if ok and lens.resume then
+			pcall(lens.resume, buf)
+		end
+	end
+	rt.lens_paused = nil
+end
+
+local function map_view_keys(view, view_kind)
+	for _, buf in ipairs(view:buffers()) do
+		local real = is_real(buf)
+		local check = real and in_session or nil
+		map_common(buf, real)
+		local none = view_kind == "conflict" and "No more conflicts" or "No more changes"
+		keys.map(buf, "n", "<leader>j", function()
+			if not view:next_change() then
+				util.notify(none)
+			end
+		end, { desc = view_kind == "conflict" and "Next conflict" or "Next change", check = check })
+		keys.map(buf, "n", "<leader>k", function()
+			if not view:prev_change() then
+				util.notify(none)
+			end
+		end, { desc = view_kind == "conflict" and "Previous conflict" or "Previous change", check = check })
+		if view_kind == "conflict" then
+			for lhs, which in pairs({ ["<leader>ao"] = "ours", ["<leader>at"] = "theirs", ["<leader>ab"] = "both" }) do
+				keys.map(buf, "n", lhs, function()
+					if not view:accept(which) then
+						util.notify("No conflict under cursor")
+					end
+					M.update_resolved()
+				end, { desc = "Accept " .. which, check = check })
+			end
+			pcall(function()
+				require("which-key").add({ { "<leader>a", group = "accept", buffer = buf } })
+			end)
+		end
+		if view.key_down and real then
+			for _, lhs in ipairs({ "j", "<Down>" }) do
+				keys.map(buf, "n", lhs, function()
+					local count = vim.v.count1
+					if not view:key_down(count) then
+						api.nvim_feedkeys(tostring(count) .. api.nvim_replace_termcodes(lhs, true, true, true), "n", false)
+					end
+				end, { desc = "diff-view: down (enters deleted lines)", check = check })
+			end
+			for _, lhs in ipairs({ "k", "<Up>" }) do
+				keys.map(buf, "n", lhs, function()
+					local count = vim.v.count1
+					if not view:key_up(count) then
+						api.nvim_feedkeys(tostring(count) .. api.nvim_replace_termcodes(lhs, true, true, true), "n", false)
+					end
+				end, { desc = "diff-view: up (enters deleted lines)", check = check })
+			end
+		end
+	end
+end
+
+----------------------------------------------------------------------------------------
+-- Main area: closing and showing panes/views
+----------------------------------------------------------------------------------------
+
+local function close_view()
+	if not rt then
+		return
+	end
+	-- Swap every main-area window to the placeholder first: wiping a buffer that is
+	-- still shown would close its window (and the tab with its last window).
+	if rt.layout and rt.layout:valid() and rt.layout.placeholder and api.nvim_buf_is_valid(rt.layout.placeholder) then
+		for _, w in ipairs(rt.layout:main_windows()) do
+			util.set_win_buf(w, rt.layout.placeholder)
+		end
+	end
+	lens_resume_all()
+	if rt.view then
+		local bufs = rt.view:buffers()
+		pcall(rt.view.close, rt.view)
+		for _, b in ipairs(bufs) do
+			if api.nvim_buf_is_valid(b) then
+				keys.unmap_buf(b)
+			end
+		end
+		rt.view = nil
+	end
+	if rt.pane_buf then
+		keys.unmap_buf(rt.pane_buf)
+		if api.nvim_buf_is_valid(rt.pane_buf) then
+			-- shown nowhere after set_main(); wipe it
+			pcall(api.nvim_buf_delete, rt.pane_buf, { force = true })
+		end
+		rt.pane_buf = nil
+	end
+	rt.view_kind = nil
+end
+
+--- Show a read-only buffer (message or summary) in a single main pane.
+local function show_pane(buf, title)
+	close_view()
+	local wins = rt.layout:set_main("single")
+	util.set_win_buf(wins[1], buf)
+	rt.layout:pane_options(wins[1], "single")
+	vim.wo[wins[1]].winfixbuf = false
+	rt.layout:winbar(wins[1], 2, title)
+	rt.pane_buf = buf
+	rt.view_kind = "pane"
+	map_common(buf, false)
+	for _, k in ipairs({ "<leader>j", "<leader>k" }) do
+		keys.map(buf, "n", k, function()
+			util.notify("No more changes")
+		end, { desc = "diff-view: no changes here" })
+	end
+end
+
+local function message(lines, title)
+	show_pane(require("diff_view.panes").message(lines), title or lines[1])
+end
+
+local function set_winbars(entry)
+	local panes = rt.layout:panes()
+	local path = entry and entry.path or ""
+	if rt.view_kind == "conflict" then
+		if #panes >= 3 then
+			rt.layout:winbar(panes[1], 2, "ours · " .. path)
+			rt.layout:winbar(panes[2], 3, "result · " .. path)
+			rt.layout:winbar(panes[3], 4, "theirs · " .. path)
+		elseif panes[1] then
+			rt.layout:winbar(panes[1], 2, path)
+		end
+		return
+	end
+	if #panes >= 2 then
+		local function short(rev)
+			return #rev > 12 and rev:match("^%x+$") and rev:sub(1, 7) or rev
+		end
+		local oldrev = entry.old_ref and entry.old_ref:match("^(.-):")
+		local newrev = entry.new_ref and entry.new_ref:match("^(.-):")
+		local old_title = oldrev and ("old · %s · %s"):format(short(oldrev), entry.old_path or entry.path)
+			or "old · (new file)"
+		local new_title
+		if entry.deleted then
+			new_title = "new · (deleted)"
+		else
+			new_title = ("new · %s · %s"):format(newrev and short(newrev) or "working tree", path)
+		end
+		rt.layout:winbar(panes[1], 2, old_title)
+		rt.layout:winbar(panes[2], 3, new_title)
+	elseif panes[1] then
+		local title = path
+		if entry.old_path then
+			title = entry.old_path .. " → " .. path
+		end
+		rt.layout:winbar(panes[1], 2, title .. "  ·  " .. comparison_label())
+	end
+end
+
+local function apply_pane_options()
+	for _, w in ipairs(rt.layout:panes()) do
+		rt.layout:pane_options(w)
+	end
+end
+
+--- Update counts of the current file from a fresh diff (editable buffers).
+local refresh_counts
+refresh_counts = util.debounce(150, function()
+	if rt and rt.tv then
+		rt.tree:recount()
+		rt.tv:render(rt.tv:current())
+	end
+end)
+
+----------------------------------------------------------------------------------------
+-- Opening a file entry
+----------------------------------------------------------------------------------------
+
+local function open_diff_view(entry, old, new, cursor)
+	close_view()
+	local mode = state.view_mode
+	local view
+	local function on_diff(result)
+		if entry.worktree and result and rt then
+			if entry.added ~= result.added or entry.removed ~= result.removed then
+				entry.added, entry.removed = result.added, result.removed
+				refresh_counts()
+			end
+		end
+	end
+	if new and new.buf then
+		lens_pause(new.buf)
+	end
+	if mode == "multiple" then
+		local wins = rt.layout:set_main("multi")
+		view = require("diff_view.multi").open({
+			left_win = wins[1],
+			gutter_win = wins[2],
+			right_win = wins[3],
+			old = old,
+			new = new,
+			opts = opts(),
+			on_diff = on_diff,
+		})
+	else
+		local wins = rt.layout:set_main("single")
+		view = require("diff_view.single").open({
+			win = wins[1],
+			old = old,
+			new = new,
+			opts = opts(),
+			on_diff = on_diff,
+		})
+	end
+	rt.view = view
+	rt.view_kind = "diff"
+	apply_pane_options()
+	set_winbars(entry)
+	map_view_keys(view, "diff")
+	if cursor then
+		pcall(view.set_cursor_line, view, cursor)
+	else
+		local panes = rt.layout:panes()
+		local w = panes[#panes]
+		if w and api.nvim_win_is_valid(w) then
+			pcall(api.nvim_win_set_cursor, w, { 1, 0 })
+			pcall(view.next_change, view)
+			local cl = api.nvim_win_get_cursor(w)[1]
+			if cl == 1 then
+				-- change at line 1 or none: stay at the top
+				pcall(api.nvim_win_set_cursor, w, { 1, 0 })
+			end
+		end
+	end
+end
+
+local function load_real_buffer(abs)
+	local buf = vim.fn.bufadd(abs)
+	if not api.nvim_buf_is_loaded(buf) then
+		pcall(vim.fn.bufload, buf)
+	end
+	vim.bo[buf].buflisted = true
+	return buf
+end
+
+--- Open the diff for one file entry (commit/log kinds).
+---@param entry DVFile
+---@param cursor? integer cursor line to restore
+function M.open_entry(entry, cursor)
+	if not rt then
+		return
+	end
+	rt.token = (rt.token or 0) + 1
+	local tok = rt.token
+	rt.entry = entry
+	local max = opts().max_file_mb * 1024 * 1024
+	local title = entry.path
+	if entry.submodule then
+		local old = entry.old_sha and entry.old_sha:sub(1, 12) or "none"
+		local new = entry.new_sha and entry.new_sha:sub(1, 12) or (entry.worktree and "working tree" or "none")
+		return message({ "Submodule " .. entry.path, "old commit: " .. old, "new commit: " .. new }, title)
+	end
+	local function done(old_text, new_text, new_buf, new_size)
+		if not rt or tok ~= rt.token then
+			return
+		end
+		if (old_text and #old_text > max) or (new_size and new_size > max) then
+			return message({
+				"File too large to diff",
+				"old: " .. require("diff_view.panes").human_size(old_text and #old_text or 0),
+				"new: " .. require("diff_view.panes").human_size(new_size or (new_text and #new_text) or 0),
+			}, title)
+		end
+		if entry.binary or has_nul(old_text) or has_nul(new_text) then
+			return message({
+				"Binary file",
+				"old: " .. (old_text and require("diff_view.panes").human_size(#old_text) or "none"),
+				"new: " .. require("diff_view.panes").human_size(new_size or (new_text and #new_text) or 0),
+			}, title)
+		end
+		local old_lines = old_text and util.split_lines(old_text) or nil
+		local new_lines = new_text and util.split_lines(new_text) or nil
+		local ft = (new_buf and vim.bo[new_buf].filetype ~= "" and vim.bo[new_buf].filetype)
+			or util.filetype(entry.path, new_lines or old_lines)
+			or ""
+		local old = { lines = old_lines, ft = ft, label = (entry.old_path or entry.path) }
+		local new
+		if new_buf then
+			new = { buf = new_buf }
+		elseif new_lines then
+			new = { lines = new_lines, ft = ft, label = entry.path }
+		else
+			new = nil
+		end
+		if not old_lines and not new then
+			return message({ "Empty file", entry.path }, title)
+		end
+		open_diff_view(entry, old, new, cursor)
+	end
+
+	load_blob(entry.old_ref, entry.old_sha, function(old_text)
+		if not rt or tok ~= rt.token then
+			return
+		end
+		if entry.worktree then
+			if entry.deleted then
+				return done(old_text, nil, nil, nil)
+			end
+			local abs = rt.root .. "/" .. entry.path
+			local st = uv.fs_stat(abs)
+			if not st then
+				return done(old_text, nil, nil, nil)
+			end
+			if st.type == "directory" then
+				return message({ "Submodule or directory: " .. entry.path }, title)
+			end
+			if st.size > max then
+				return done(old_text, nil, nil, st.size)
+			end
+			-- binary check on the first bytes, then use the real buffer
+			local fh = io.open(abs, "rb")
+			local head = fh and fh:read(8000) or ""
+			if fh then
+				fh:close()
+			end
+			if has_nul(head) then
+				return done(old_text, head, nil, st.size)
+			end
+			local buf = load_real_buffer(abs)
+			return done(old_text, nil, buf, st.size)
+		end
+		load_blob(entry.new_ref, entry.new_sha, function(new_text)
+			done(old_text, new_text, nil, nil)
+		end)
+	end)
+end
+
+--- Refresh the ✓ of the shown conflict file from its buffer (after accepts/edits).
+function M.update_resolved()
+	if not (rt and rt.view and rt.view_kind == "conflict" and rt.entry and rt.tv) then
+		return
+	end
+	local ok, n = pcall(rt.view.unresolved, rt.view)
+	if not ok then
+		return
+	end
+	local resolved = n == 0
+	if rt.entry.resolved ~= resolved then
+		rt.entry.resolved = resolved
+		rt.tv:render(rt.tv:current())
+	end
+end
+
+local update_resolved_later = util.debounce(150, function()
+	M.update_resolved()
+end)
+
+--- Open a conflicted file.
+function M.open_conflict(entry, cursor)
+	if not rt then
+		return
+	end
+	rt.token = (rt.token or 0) + 1
+	rt.entry = entry
+	local conflict = require("diff_view.conflict")
+	local st = entry.status
+	if st ~= "UU" and st ~= "AA" then
+		return message(conflict.describe(entry), entry.path)
+	end
+	local abs = rt.root .. "/" .. entry.path
+	local fst = uv.fs_stat(abs)
+	if not fst or fst.type ~= "file" then
+		return message(conflict.describe(entry), entry.path)
+	end
+	local fh = io.open(abs, "rb")
+	local head = fh and fh:read(8000) or ""
+	if fh then
+		fh:close()
+	end
+	if has_nul(head) then
+		return message({ "Binary file in conflict", entry.path, "Resolve it outside diff-view." }, entry.path)
+	end
+	local buf = load_real_buffer(abs)
+	close_view()
+	lens_pause(buf)
+	local view
+	if state.view_mode == "multiple" then
+		local w = rt.layout:set_main("conflict3")
+		view = conflict.open_multi({
+			ours_win = w[1],
+			gutter1_win = w[2],
+			result_win = w[3],
+			gutter2_win = w[4],
+			theirs_win = w[5],
+			buf = buf,
+			opts = opts(),
+		})
+	else
+		local w = rt.layout:set_main("single")
+		view = conflict.open_single({ win = w[1], buf = buf, opts = opts() })
+	end
+	rt.view = view
+	rt.view_kind = "conflict"
+	if rt.conflict_au then
+		pcall(api.nvim_del_autocmd, rt.conflict_au)
+	end
+	rt.conflict_au = api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+		group = rt.group,
+		buffer = buf,
+		callback = function()
+			update_resolved_later()
+		end,
+	})
+	apply_pane_options()
+	set_winbars(entry)
+	map_view_keys(view, "conflict")
+	if cursor then
+		pcall(view.set_cursor_line, view, cursor)
+	else
+		local panes = rt.layout:panes()
+		local w = state.view_mode == "multiple" and panes[2] or panes[1]
+		if w then
+			pcall(api.nvim_win_set_cursor, w, { 1, 0 })
+			pcall(view.next_change, view)
+		end
+	end
+end
+
+----------------------------------------------------------------------------------------
+-- Tree selection
+----------------------------------------------------------------------------------------
+
+local function select_node(idx, cursor)
+	if not rt or not rt.tree then
+		return
+	end
+	local n = rt.tree.nodes[idx]
+	if not n then
+		return
+	end
+	state.cursor_path = n.path
+	state.cursor_kind = n.kind
+	if n.kind == "dir" then
+		rt.token = (rt.token or 0) + 1
+		rt.entry = nil
+		local width = rt.layout:panes()[1] and api.nvim_win_get_width(rt.layout:panes()[1]) or 80
+		local buf = require("diff_view.panes").summary(rt.tree, idx, rt.root, width)
+		show_pane(buf, n.path .. "/")
+		return
+	end
+	if state.kind == "conflict" then
+		M.open_conflict(n.file, cursor)
+	else
+		M.open_entry(n.file, cursor)
+	end
+end
+
+local function focus_main()
+	if not rt then
+		return
+	end
+	local panes = rt.layout:panes()
+	local target
+	if rt.view_kind == "conflict" and #panes >= 3 then
+		target = panes[2]
+	else
+		target = panes[#panes]
+	end
+	if target and api.nvim_win_is_valid(target) then
+		api.nvim_set_current_win(target)
+	end
+end
+
+----------------------------------------------------------------------------------------
+-- Listing
+----------------------------------------------------------------------------------------
+
+local function mark_resolved(files)
+	local conflict = require("diff_view.conflict")
+	for _, f in ipairs(files) do
+		if f.status == "UU" or f.status == "AA" then
+			local abs = rt.root .. "/" .. f.path
+			local buf = vim.fn.bufnr(abs)
+			local lines
+			if buf > 0 and api.nvim_buf_is_loaded(buf) then
+				lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+			else
+				local fh = io.open(abs, "rb")
+				if fh then
+					lines = util.split_lines(fh:read("*a") or "")
+					fh:close()
+				end
+			end
+			f.resolved = lines ~= nil and not conflict.has_markers(lines)
+		end
+	end
+end
+
+--- Fetch the file list for the current comparison.
+local function list_files(cb)
+	local root = rt.root
+	if state.kind == "conflict" then
+		return require("diff_view.status").conflicts(root, cb)
+	end
+	local status = require("diff_view.status")
+	local c = state.comparison
+	if c.mode == "now" then
+		return status.now_revs(root, function(a, b)
+			if not a then
+				return cb({}, nil)
+			end
+			c.a_rev, c.b_rev = a, b
+			status.commits(root, a, b, cb)
+		end)
+	elseif c.mode == "cmp" then
+		return status.commits(root, c.a, c.b, cb)
+	end
+	return status.working(root, cb)
+end
+
+local function apply_files(files, initial)
+	if not rt then
+		return
+	end
+	if state.kind == "conflict" then
+		mark_resolved(files)
+	end
+	rt.files = files
+	marks.prune(rt.root, files)
+	local tree = require("diff_view.tree").build(files, {
+		flatten_dirs = opts().flatten_dirs,
+		expanded = state.expanded,
+	})
+	local prev_path = state.cursor_path
+	local prev_kind = state.cursor_kind
+	local prev_entry = rt.entry
+	rt.tree = tree
+	rt.tv:set_tree(tree)
+	if #files == 0 then
+		rt.entry = nil
+		message({ state.kind == "conflict" and "No conflicts left" or "No changes" }, "No changes")
+		return
+	end
+	local idx = prev_path and tree:find(prev_path, prev_kind)
+	if not idx and prev_path then
+		-- nearest remaining neighbour by path order
+		local best
+		for k, n in ipairs(tree.nodes) do
+			if n.kind == "file" then
+				best = best or k
+				if n.path < prev_path then
+					best = k
+				end
+			end
+		end
+		idx = best
+	end
+	idx = idx or tree:file_nodes()[1]
+	rt.tv:goto_node(idx)
+	local n = tree.nodes[idx]
+	if not n then
+		return
+	end
+	if initial then
+		select_node(idx, state.main_cursor)
+		state.main_cursor = nil
+		return
+	end
+	-- refresh: reopen only when the selection changed in a way the view can't follow
+	if n.kind == "file" and prev_entry and prev_entry.path == n.path then
+		local f = n.file
+		local same = f.old_sha == prev_entry.old_sha
+			and f.status == prev_entry.status
+			and f.old_path == prev_entry.old_path
+			and f.new_sha == prev_entry.new_sha
+		local editable = rt.view and f.worktree and not f.deleted
+		if same or (editable and state.kind ~= "conflict" and f.old_sha == prev_entry.old_sha) then
+			rt.entry = f
+			return
+		end
+		if state.kind == "conflict" and rt.view then
+			rt.entry = f
+			return
+		end
+	end
+	local cursor = rt.view and rt.view:cursor_line() or nil
+	select_node(idx, cursor)
+end
+
+function M.refresh(initial)
+	if not rt or state.kind == "log" then
+		return
+	end
+	rt.list_token = (rt.list_token or 0) + 1
+	local tok = rt.list_token
+	if rt.tv and rt.tree then
+		state.expanded = rt.tree:expanded_state()
+	end
+	list_files(function(files, err)
+		if not rt or tok ~= rt.list_token then
+			return
+		end
+		if not files then
+			util.notify("git failed: " .. util.sanitize(err or "?"), vim.log.levels.ERROR)
+			files = {}
+		end
+		apply_files(files, initial)
+	end)
+end
+
+----------------------------------------------------------------------------------------
+-- Session-local commands
+----------------------------------------------------------------------------------------
+
+local LOCAL_CMDS = {
+	{ "dend", "DEnd" },
+	{ "dview", "DView" },
+	{ "dinfo", "DInfo" },
+	{ "dnow", "DNow", "commit" },
+	{ "dcmp", "DCmp", "commit" },
+	{ "dwork", "DWork", "commit" },
+}
+
+local function revisions_complete(arglead)
+	if not rt then
+		return {}
+	end
+	local out
+	local done = false
+	require("diff_view.status").revisions(rt.root, function(list)
+		out = list
+		done = true
+	end)
+	vim.wait(1000, function()
+		return done
+	end, 5)
+	local res = {}
+	for _, r in ipairs(out or {}) do
+		if r:sub(1, #arglead) == arglead then
+			res[#res + 1] = r
+		end
+	end
+	return res
+end
+
+local function install_commands()
+	local cmd = api.nvim_create_user_command
+	cmd("DEnd", function()
+		M.finish()
+	end, { desc = "diff-view: end the session" })
+	cmd("DView", function(a)
+		M.set_view(a.args)
+	end, {
+		nargs = 1,
+		complete = function()
+			return { "single", "multiple" }
+		end,
+		desc = "diff-view: single or multiple view",
+	})
+	cmd("DInfo", function()
+		M.info()
+	end, { desc = "diff-view: branch/commit info" })
+	if state.kind == "commit" then
+		cmd("DNow", function()
+			M.compare({ mode = "now" })
+		end, { desc = "diff-view: HEAD against its parent" })
+		cmd("DCmp", function(a)
+			if #a.fargs ~= 2 then
+				return util.notify("Usage: :dcmp <old> <new>", vim.log.levels.WARN)
+			end
+			M.compare({ mode = "cmp", a = a.fargs[1], b = a.fargs[2] })
+		end, {
+			nargs = "*",
+			complete = function(arglead)
+				return revisions_complete(arglead)
+			end,
+			desc = "diff-view: compare two revisions",
+		})
+		cmd("DWork", function()
+			M.compare({ mode = "working" })
+		end, { desc = "diff-view: back to working changes" })
+	end
+	for _, c in ipairs(LOCAL_CMDS) do
+		if not c[3] or c[3] == state.kind then
+			keys.abbrev(c[1], c[2])
+		end
+	end
+end
+
+local function remove_commands()
+	for _, c in ipairs(LOCAL_CMDS) do
+		pcall(api.nvim_del_user_command, c[2])
+		keys.unabbrev(c[1])
+	end
+end
+
+----------------------------------------------------------------------------------------
+-- Show / hide
+----------------------------------------------------------------------------------------
+
+local function side_buffer()
+	if rt.tv then
+		return rt.tv.buf
+	end
+	return rt.log_buf
+end
+
+function M.toggle_side(focus_only_open)
+	if not rt then
+		return
+	end
+	if rt.layout:side_open() then
+		if focus_only_open then
+			api.nvim_set_current_win(rt.layout.side_win)
+			return
+		end
+		rt.layout:close_side()
+		state.side_open = false
+		return
+	end
+	local win = rt.layout:open_side(side_buffer(), true)
+	rt.layout:winbar(win, 1, KIND_TITLE[state.kind])
+	if rt.tv then
+		rt.tv:set_win(win)
+	elseif rt.log then
+		rt.log.win = win
+	end
+	state.side_open = true
+end
+
+local function on_log_select(commit)
+	if not rt then
+		return
+	end
+	state.log_cursor = commit.hash
+	local parent = commit.parents and commit.parents[1]
+	local entry = {
+		kind = "commit",
+		path = commit.path,
+		old_path = commit.old_path,
+		status = parent and "M" or "A",
+		worktree = false,
+		old_ref = parent and (parent .. ":" .. (commit.old_path or commit.path)) or nil,
+		new_ref = commit.hash .. ":" .. commit.path,
+		added_file = parent == nil,
+		commit = commit,
+	}
+	M.open_entry(entry, nil)
+end
+
+local function show()
+	local o = opts()
+	cache_clear()
+	rt = { root = state.root, token = 0 }
+	rt.layout = require("diff_view.layout").open(o)
+	rt.catfile = git.catfile(state.root)
+	rt.group = api.nvim_create_augroup("diff_view_session", { clear = true })
+	install_commands()
+
+	local side_win
+	if state.kind == "log" then
+		rt.log_buf = util.scratch("History")
+		vim.bo[rt.log_buf].bufhidden = "hide"
+		side_win = rt.layout:open_side(rt.log_buf, false)
+		map_common(rt.log_buf, false)
+		rt.layout:winbar(side_win, 1, KIND_TITLE.log)
+		rt.log = require("diff_view.log").open({
+			root = state.root,
+			path = state.log_path,
+			buf = rt.log_buf,
+			win = side_win,
+			opts = o,
+			state = state.log_state,
+			on_select = on_log_select,
+			on_empty = function()
+				util.notify("No history for this file", vim.log.levels.WARN)
+				M.finish()
+			end,
+		})
+		keys.map(rt.log_buf, "n", "<CR>", focus_main, { desc = "Focus diff" })
+		keys.map(rt.log_buf, "n", "l", focus_main, { desc = "Focus diff" })
+		keys.map(rt.log_buf, "n", "<Right>", focus_main, { desc = "Focus diff" })
+		keys.map(rt.log_buf, "n", "<leader>j", function()
+			rt.log:next_commit()
+		end, { desc = "Next (older) commit" })
+		keys.map(rt.log_buf, "n", "<leader>k", function()
+			rt.log:prev_commit()
+		end, { desc = "Previous (newer) commit" })
+		for _, k in ipairs({ "i", "a", "o", "I", "A", "O", "c", "C", "s", "S", "x", "X", "d", "D", "p", "P", "r", "R", "J", "u", "<C-r>" }) do
+			keys.map(rt.log_buf, "n", k, function() end, { desc = "diff-view: read-only" })
+		end
+		message({ "Loading history…" }, state.log_path)
+	else
+		rt.tree = require("diff_view.tree").build({}, {})
+		rt.tv = require("diff_view.tree_view").new({
+			root = state.root,
+			tree = rt.tree,
+			opts = o,
+			empty_text = state.kind == "conflict" and "No conflicts" or "No changes",
+			on_preview = function(idx)
+				select_node(idx)
+			end,
+			on_open = function()
+				focus_main()
+			end,
+			on_marks = function()
+				if rt and rt.view_kind == "pane" and state.cursor_kind == "dir" then
+					local idx = rt.tv:current()
+					if idx then
+						select_node(idx)
+					end
+				end
+			end,
+		})
+		side_win = rt.layout:open_side(rt.tv.buf, false)
+		rt.tv:set_win(side_win)
+		map_common(rt.tv.buf, false)
+		rt.layout:winbar(side_win, 1, KIND_TITLE[state.kind])
+		message({ "Loading…" }, comparison_label())
+	end
+	if state.side_open == false then
+		rt.layout:close_side()
+	else
+		api.nvim_set_current_win(side_win)
+	end
+
+	-- refresh on focus / writes inside the repository
+	local refresh, _, close_refresh = util.debounce(o.refresh_debounce_ms, function()
+		M.refresh(false)
+	end)
+	rt.close_refresh = close_refresh
+	api.nvim_create_autocmd("FocusGained", { group = rt.group, callback = function()
+		refresh()
+	end })
+	api.nvim_create_autocmd("BufWritePost", {
+		group = rt.group,
+		callback = function(ev)
+			local name = api.nvim_buf_get_name(ev.buf)
+			if rt and name:sub(1, #rt.root + 1) == rt.root .. "/" then
+				refresh()
+			end
+		end,
+	})
+	api.nvim_create_autocmd("TabClosed", {
+		group = rt.group,
+		callback = function()
+			if rt and not rt.layout:valid() and not rt.closing then
+				vim.schedule(function()
+					if rt and not rt.layout:valid() then
+						M.hide()
+					end
+				end)
+			end
+		end,
+	})
+	api.nvim_create_autocmd("WinClosed", {
+		group = rt.group,
+		callback = function(ev)
+			local win = tonumber(ev.match)
+			if rt and win == rt.layout.side_win then
+				rt.layout.side_win = nil
+				state.side_open = false
+			end
+		end,
+	})
+
+	if state.kind ~= "log" then
+		M.refresh(true)
+	end
+end
+
+local function save_state()
+	if not rt or not state then
+		return
+	end
+	if rt.tree and rt.tv then
+		state.expanded = rt.tree:expanded_state()
+		local idx = rt.tv:current()
+		if idx and rt.tree.nodes[idx] then
+			state.cursor_path = rt.tree.nodes[idx].path
+			state.cursor_kind = rt.tree.nodes[idx].kind
+		end
+	end
+	if rt.log then
+		local ok, st = pcall(rt.log.state, rt.log)
+		state.log_state = ok and st or nil
+	end
+	if rt.view then
+		local ok, line = pcall(rt.view.cursor_line, rt.view)
+		state.main_cursor = ok and line or nil
+	end
+	state.side_open = rt.layout:side_open()
+end
+
+local function teardown()
+	if not rt then
+		return
+	end
+	rt.closing = true
+	pcall(function()
+		require("diff_view.info").close()
+	end)
+	close_view()
+	if rt.tv then
+		rt.tv:destroy()
+	end
+	if rt.log then
+		pcall(rt.log.close, rt.log)
+	end
+	if rt.log_buf and api.nvim_buf_is_valid(rt.log_buf) then
+		keys.unmap_buf(rt.log_buf)
+	end
+	rt.catfile:stop()
+	if rt.close_refresh then
+		rt.close_refresh()
+	end
+	pcall(api.nvim_del_augroup_by_id, rt.group)
+	keys.unmap_all()
+	remove_commands()
+	rt.layout:close()
+	if rt.log_buf and api.nvim_buf_is_valid(rt.log_buf) then
+		pcall(api.nvim_buf_delete, rt.log_buf, { force = true })
+	end
+	rt = nil
+	cache_clear()
+	collectgarbage("step", 200)
+end
+
+----------------------------------------------------------------------------------------
+-- Public entry points
+----------------------------------------------------------------------------------------
+
+--- Start a session of `kind` ("commit" | "conflict" | "log").
+function M.start(kind)
+	local dir, file = current_file_dir()
+	git.toplevel(dir, function(root)
+		if not root then
+			return util.notify("Not a git repository", vim.log.levels.WARN)
+		end
+		local new_state = {
+			kind = kind,
+			root = root,
+			comparison = { mode = "working" },
+			view_mode = config.options.default_view,
+			side_open = true,
+		}
+		local function go()
+			if rt then
+				save_state()
+				teardown()
+			end
+			state = new_state
+			show()
+		end
+		if kind == "log" then
+			if not file then
+				return util.notify("No history for this file", vim.log.levels.WARN)
+			end
+			local real = uv.fs_realpath(file) or file
+			if real:sub(1, #root + 1) ~= root .. "/" then
+				return util.notify("No history for this file", vim.log.levels.WARN)
+			end
+			new_state.log_path = real:sub(#root + 2)
+			return go()
+		elseif kind == "conflict" then
+			return require("diff_view.status").conflicts(root, function(files)
+				if not files or #files == 0 then
+					return util.notify("No conflicts", vim.log.levels.INFO)
+				end
+				go()
+			end)
+		end
+		go()
+	end)
+end
+
+function M.hide()
+	if not rt then
+		return
+	end
+	save_state()
+	teardown()
+end
+
+function M.toggle()
+	if rt then
+		return M.hide()
+	end
+	if state then
+		return show()
+	end
+	util.notify("No diff session")
+end
+
+--- :dend — forget everything, including marks.
+function M.finish()
+	if rt then
+		teardown()
+	end
+	state = nil
+	marks.clear()
+end
+
+function M.set_view(mode)
+	if not rt then
+		return
+	end
+	if mode ~= "single" and mode ~= "multiple" then
+		return util.notify("Usage: :dview single|multiple", vim.log.levels.WARN)
+	end
+	if state.view_mode == mode then
+		return
+	end
+	local cursor = rt.view and rt.view:cursor_line() or nil
+	state.view_mode = mode
+	local entry = rt.entry
+	if not entry then
+		return
+	end
+	if state.kind == "conflict" then
+		M.open_conflict(entry, cursor)
+	else
+		M.open_entry(entry, cursor)
+	end
+end
+
+function M.compare(c)
+	if not rt or state.kind ~= "commit" then
+		return
+	end
+	state.comparison = c
+	state.cursor_path = nil
+	state.expanded = {}
+	rt.entry = nil
+	close_view()
+	message({ "Loading…" }, comparison_label())
+	M.refresh(true)
+end
+
+function M.info()
+	if not rt then
+		return
+	end
+	local info = require("diff_view.info")
+	if info.is_open() then
+		return info.close()
+	end
+	local panes = rt.layout:panes()
+	local c = vim.deepcopy(state.comparison)
+	if c.mode == "now" then
+		c.a, c.b = c.a_rev, c.b_rev
+	end
+	info.toggle({
+		kind = state.kind,
+		root = rt.root,
+		anchor_win = panes[1] or api.nvim_get_current_win(),
+		comparison = c,
+		commit = rt.log and rt.log:current() or nil,
+		conflict_files = rt.files,
+		view = state.view_mode,
+	})
+end
+
+--- Text for :DiffViewInfo.
+function M.describe()
+	local lines = { "diff-view backend: " .. require("diff_view.engine").backend() }
+	if not state then
+		lines[#lines + 1] = "No diff session"
+	else
+		lines[#lines + 1] = ("session: %s (%s), %s view, %s"):format(
+			state.kind,
+			comparison_label(),
+			state.view_mode,
+			rt and "shown" or "hidden"
+		)
+		lines[#lines + 1] = "repository: " .. state.root
+		lines[#lines + 1] = "marks: " .. marks.count()
+	end
+	return lines
+end
+
+M._state = function()
+	return state, rt
+end
+
+return M

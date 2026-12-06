@@ -1,0 +1,30 @@
+# Highlights & options
+
+## Setup options (`require("diff_view").setup({...})`)
+- `default_view` (`"single"`) — view mode for new sessions: `"single"` or `"multiple"`.
+- `side_width` (`35`) — side menu width in columns.
+- `preview_debounce_ms` (`60`) — delay before the main area follows the side-menu cursor.
+- `edit_debounce_ms` (`120`) — delay before re-diffing after edits.
+- `cache_mb` (`32`) — in-memory cache cap for file documents and results.
+- `max_file_mb` (`10`) — larger files are not diffed.
+- `word_diff_max_lines` (`1000`) — larger changed blocks get line highlights only.
+- `max_cost` (`4096`) — diff cost cap per range (see [diff-engine.md](diff-engine.md)).
+- `flatten_dirs` (`true`) — show single-child folder chains on one row.
+- `icons` (`true`) — file and folder icons from mini.icons.
+
+## Highlight groups (defaults re-applied on `ColorScheme`)
+- Diff: `DiffViewAdd`, `DiffViewAddText` (link `DiffAdd` / `DiffText`), `DiffViewDelete`, `DiffViewDeleteText` (link `DiffDelete`, and a stronger derived red).
+- Connectors: `DiffViewConnectorAdd`, `DiffViewConnectorDelete`, `DiffViewConnectorChange`.
+- Conflicts: `DiffViewOurs` (green), `DiffViewTheirs` (blue), `DiffViewBase` (dimmed), `DiffViewMarker`, `DiffViewActions` (the accept hint line).
+- Tree: `DiffViewStatusStaged` (green), `DiffViewStatusUnstaged` (red), `DiffViewStatusUntracked` (red), `DiffViewStatusConflict`, `DiffViewDir`, `DiffViewOldPath` (dimmed `← old/path`), `DiffViewCount` (`+N −M`).
+- Marks: `DiffViewMarked` (light green background derived from the colour scheme), `DiffViewMarkedPartial`.
+- Sticky header: `DiffViewSticky`, `DiffViewStickySeparator`.
+- Folder summary bars: `DiffViewBarAdd`, `DiffViewBarDelete`.
+- History list: `DiffViewLogHash`, `DiffViewLogAuthor`, `DiffViewLogDate`, `DiffViewLogBranch`.
+- Copy modal: `DiffViewModalSelected`.
+- Override any of them with `nvim_set_hl` after setup.
+
+## Loader
+- `lua/plugins/diff-view.lua`: `require("config.pack").add_local("diff-view")`, then `require("diff_view").setup({})`.
+- `setup()` only defines the global commands and abbreviations and the highlight defaults; everything else loads on the first session.
+- `codediff.nvim` is removed from `lua/plugins/gitsigns.lua` once diff-view is in place.

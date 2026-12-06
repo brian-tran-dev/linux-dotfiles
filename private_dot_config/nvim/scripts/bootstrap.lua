@@ -2,7 +2,7 @@
 -- already installed every plugin at its lockfile revision.
 --   nvim --headless --cmd "let g:pack_confirm = v:false" -c "luafile scripts/bootstrap.lua"
 -- Installs treesitter parsers, Mason tools, blink.cmp's fuzzy binary and builds
--- md-render's Rust core, then exits with 0 (all ok) or 1 (something failed).
+-- md-render's and diff-view's Rust cores, then exits with 0 (all ok) or 1 (something failed).
 local results = {}
 local function report(ok, name, detail)
 	results[#results + 1] = { ok = ok, name = name, detail = detail or "" }
@@ -77,6 +77,18 @@ step("md-render rust", function()
 		return done
 	end, 200)
 	report(done and ok, "md-render rust", (msg or "timed out"):gsub("\n.*", ""))
+end)
+
+-- 6. diff-view Rust core (same rules: temp build dir, only the .so is kept in pack-local/diff-view/lib/).
+step("diff-view rust", function()
+	local done, ok, msg
+	require("diff_view.build").build(function(o, m)
+		done, ok, msg = true, o, m
+	end)
+	vim.wait(600000, function()
+		return done
+	end, 200)
+	report(done and ok, "diff-view rust", (msg or "timed out"):gsub("\n.*", ""))
 end)
 
 local failed = 0

@@ -1,0 +1,35 @@
+# Sessions
+
+## Kinds of session
+- `:diffCommit` — review changes: by default everything not committed yet (staged, unstaged and untracked) against `HEAD`; see [comparisons.md](comparisons.md).
+- `:diffConflict` — resolve merge/rebase/cherry-pick conflicts; see [conflicts.md](conflicts.md).
+- `:diffLog` — history of the current buffer's file; see [diff-log.md](diff-log.md).
+- Each session opens in its own new tab page; the tab you came from is remembered.
+
+## One session at a time
+- Only one session exists. Starting another kind (or the same kind again) replaces the current one: its tab closes and the new one opens.
+- Replacing keeps read marks (see [marks.md](marks.md)); everything else of the old session is dropped.
+
+## `:diffToggle` — hide / restore
+- With a session shown: hides it. The session tab closes, you return to the tab you came from, and every session command and key is removed (including those attached to real file buffers).
+- With a session hidden: restores it exactly as left, in a new tab, then refreshes the file list (files may have changed meanwhile).
+- With no session in memory (fresh start or after `:dend`): shows the notification "No diff session".
+- Kept while hidden (small, in memory): session kind, comparison (working changes / `:dnow` / `:dcmp a b` / log file), view mode, side menu open or closed, expanded folders, current file or commit, cursor and scroll positions, marks.
+- Dropped while hidden to free memory: file contents, computed diffs, highlight caches, the `git cat-file` process. They are recomputed on restore.
+- Closing the session tab yourself (`:tabclose`, `:q` on its last window) counts as `:diffToggle` (hide), not `:dend`.
+
+## `:dend` — end
+- Closes the session tab and forgets everything, including marks.
+- Removes every session command, key and abbreviation; afterwards only the global entry commands exist.
+- Real file buffers that were edited in the session stay loaded with their changes (normal Vim rules apply: unsaved changes are kept and `:q` warns about them).
+
+## Starting a session
+- Repository root: from the current buffer's file directory, else the current working directory (`git rev-parse --show-toplevel`).
+- Outside a git repository: notification "Not a git repository"; nothing opens.
+- `:diffCommit` with no changes: the session opens with an empty tree and "No changes" in the main pane.
+- `:diffConflict` with no conflicted files: notification "No conflicts"; nothing opens.
+- `:diffLog` on a buffer with no file or a file with no git history: notification "No history for this file"; nothing opens.
+
+## Automatic refresh
+- On `FocusGained`, on `BufWritePost` of any file inside the repository, and on restore: re-list files and re-diff the current file (debounced 200 ms).
+- The tree keeps folder expansion, cursor file and marks across refreshes; a file that disappeared moves the cursor to its nearest remaining neighbour.

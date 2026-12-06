@@ -3,6 +3,7 @@
 ## Commands and keymaps
 - `:GitLensToggle` — turn all blame virtual lines on/off (clears marks when off; when on, re-blames buffers shown in windows, others on their next `BufEnter`).
 - `<leader>tb` — "Toggle git blame" (defined in `lua/plugins/git-lens.lua`).
+- `require("git_lens").pause(buf)` / `resume(buf)` — hide blame lines for one buffer and bring them back; diff-view pauses buffers shown in its diff panes so blame lines don't mix with deleted lines.
 
 ## Setup options
 - `enabled` (default `true`) — start enabled.

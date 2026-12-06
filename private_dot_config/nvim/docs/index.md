@@ -15,7 +15,7 @@ What is configured in this Neovim setup and how it behaves.
 - [appearance.md](appearance.md) — theme, transparency, statusline, indent guides, focus mode, smooth scrolling.
 - [colors.md](colors.md) — color-hl and built-in LSP document colors.
 - [hover.md](hover.md) — pretty-hover LSP documentation float.
-- [git.md](git.md) — gitsigns, git-lens blame lines, codediff.
+- [git.md](git.md) — gitsigns, git-lens blame lines, diff-view (diffs, conflicts, file history).
 - [files-and-search.md](files-and-search.md) — oil file explorer and snacks picker.
 - [editing.md](editing.md) — leap, surround, targets, autopairs/tags, refactoring, macro slots.
 - [markdown-and-writing.md](markdown-and-writing.md) — md-render, markdown formatting, pencil writer mode.

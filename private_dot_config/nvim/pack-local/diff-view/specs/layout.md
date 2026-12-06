@@ -1,0 +1,29 @@
+# Layout
+
+## Session tab
+- Each session uses one tab page: side menu on the left, main area on the right.
+- Side menu width: 35 columns by default (`side_width`), fixed (`winfixwidth`); open when a session starts.
+- `<C-s>` toggles the side menu: hidden → open and focus; shown → close. The main area takes the freed width.
+
+## Numbered panels
+- Every panel's winbar starts with its number, e.g. `[1] Files`, `[2] src/app.ts`.
+- `<leader>N` focuses panel N; `<leader>1` opens the side menu first if it is hidden.
+- Numbers by session and view:
+  - `:diffCommit` single: 1 Files, 2 diff.
+  - `:diffCommit` multiple: 1 Files, 2 old (left), 3 new (right).
+  - `:diffConflict` single: 1 Conflicts, 2 file.
+  - `:diffConflict` multiple: 1 Conflicts, 2 ours, 3 result, 4 theirs.
+  - `:diffLog` single: 1 History, 2 diff. Multiple: 1 History, 2 old, 3 new.
+- Connector gutters (multi view) are not focusable and have no number.
+- When the cursor is on a folder, the main area shows the folder summary as panel 2 in both view modes.
+
+## `:dview single|multiple`
+- Switches the main area between the single view ([single-view.md](single-view.md)) and the multi-panel view ([multi-view.md](multi-view.md), conflicts: [conflicts.md](conflicts.md)).
+- Default: `single` (`default_view`). The chosen mode is kept for the session, across files and across `:diffToggle`.
+- Switching keeps the current file, cursor line (mapped to the matching line on the other side) and any unsaved edits, because editable panes always use the real file buffer.
+
+## Window and buffer settings
+- Side menu and read-only panes: scratch buffers (`buftype=nofile`, no swap, no undo history, `nomodifiable`, `readonly`), `winfixbuf` so nothing else can be opened in them.
+- Editable panes: your real file buffer, without `winfixbuf`, so LSP jumps (go to definition, etc.) keep working; picking a file in the tree brings the diff back.
+- Session windows get their own `number`, `signcolumn`, `foldcolumn=0`, `nowrap` (multi view) and `cursorline` (side menu) as window-local options; your other windows are untouched.
+- Folds are opened in diff panes so changes are never hidden.

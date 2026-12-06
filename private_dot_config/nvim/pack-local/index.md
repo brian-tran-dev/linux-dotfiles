@@ -10,3 +10,4 @@ Plugins written for this config. Each folder has `specs/index.md` describing its
 - [pretty-hover/specs/index.md](pretty-hover/specs/index.md) — pretty-hover: merged multi-server LSP hover with doxygen/JSDoc rendering.
 - [color-hl/specs/index.md](color-hl/specs/index.md) — color-hl: highlights hex colors and color names (colorizer replacement).
 - [macro-slots/specs/index.md](macro-slots/specs/index.md) — macro-slots: macro recording slots and statusline (nvim-recorder replacement).
+- [diff-view/specs/index.md](diff-view/specs/index.md) — diff-view: git diff, conflict and file-history views, single (VSCode) and multi-panel (JetBrains) modes, Rust diff engine.
