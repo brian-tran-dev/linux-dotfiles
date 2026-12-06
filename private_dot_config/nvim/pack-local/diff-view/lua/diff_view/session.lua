@@ -156,6 +156,11 @@ local function map_common(buf, real)
 			focus_panel(n)
 		end, { desc = "diff-view: panel " .. n, check = check })
 	end
+	if state and state.kind == "commit" then
+		keys.map(buf, "n", "<leader>ff", function()
+			M.find_file()
+		end, { desc = "Find changed file", check = check })
+	end
 end
 
 local function is_real(buf)
@@ -243,6 +248,30 @@ end
 -- Main area: closing and showing panes/views
 ----------------------------------------------------------------------------------------
 
+local function focus_main()
+	if not rt then
+		return
+	end
+	local panes = rt.layout:panes()
+	local target
+	if rt.view_kind == "conflict" and #panes >= 3 then
+		target = panes[2]
+	else
+		target = panes[#panes]
+	end
+	if target and api.nvim_win_is_valid(target) then
+		api.nvim_set_current_win(target)
+	end
+end
+
+-- An open that asked for focus (the file picker) has finished: focus its pane.
+local function maybe_focus()
+	if rt.focus_token and rt.focus_token == rt.token then
+		rt.focus_token = nil
+		focus_main()
+	end
+end
+
 local function close_view()
 	if not rt then
 		return
@@ -292,6 +321,7 @@ local function show_pane(buf, title)
 			util.notify("No more changes")
 		end, { desc = "diff-view: no changes here" })
 	end
+	maybe_focus()
 end
 
 local function message(lines, title)
@@ -411,6 +441,7 @@ local function open_diff_view(entry, old, new, cursor)
 			end
 		end
 	end
+	maybe_focus()
 end
 
 local function load_real_buffer(abs)
@@ -619,6 +650,9 @@ local function select_node(idx, cursor)
 	end
 	state.cursor_path = n.path
 	state.cursor_kind = n.kind
+	if rt.tv then
+		rt.tv:set_previewed(idx)
+	end
 	if n.kind == "dir" then
 		rt.token = (rt.token or 0) + 1
 		rt.entry = nil
@@ -634,20 +668,115 @@ local function select_node(idx, cursor)
 	end
 end
 
-local function focus_main()
-	if not rt then
+----------------------------------------------------------------------------------------
+-- <leader>ff: pick one of the listed files (commit sessions)
+----------------------------------------------------------------------------------------
+
+--- Show a file of the tree in the main area and focus its pane.
+local function open_path(path)
+	if not (rt and rt.tree and rt.tv) then
 		return
 	end
-	local panes = rt.layout:panes()
-	local target
-	if rt.view_kind == "conflict" and #panes >= 3 then
-		target = panes[2]
-	else
-		target = panes[#panes]
+	local idx = rt.tree:find(path, "file")
+	if not idx then
+		return
 	end
-	if target and api.nvim_win_is_valid(target) then
-		api.nvim_set_current_win(target)
+	rt.tv:goto_node(idx) -- opens its folders; moves the tree cursor when the menu is open
+	rt.focus_token = (rt.token or 0) + 1 -- the open below takes the next token
+	select_node(idx)
+	if rt and rt.focus_token and rt.token < rt.focus_token then
+		rt.focus_token = nil
 	end
+end
+
+local function picker_preview(f)
+	local lines = { (f.status or "") .. "  " .. f.path }
+	if f.old_path then
+		lines[#lines + 1] = "← " .. f.old_path
+	end
+	if f.binary then
+		lines[#lines + 1] = "binary"
+	elseif f.added or f.removed then
+		lines[#lines + 1] = ("+%d −%d"):format(f.added or 0, f.removed or 0)
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = f.deleted and "Deleted in this comparison." or "Not the working tree: pick it to see the diff."
+	return table.concat(vim.tbl_map(util.sanitize, lines), "\n")
+end
+
+--- `<leader>ff` in a commit session: fuzzy-find among the files in the tree only.
+--- Uses the snacks.nvim picker when it is installed, otherwise vim.ui.select.
+function M.find_file()
+	if not (rt and rt.tree and state.kind == "commit") then
+		return
+	end
+	local files = {}
+	for _, k in ipairs(rt.tree:file_nodes()) do
+		files[#files + 1] = rt.tree.nodes[k].file
+	end
+	if #files == 0 then
+		return util.notify("No changes")
+	end
+	local root = rt.root
+	local function choose(path)
+		vim.schedule(function()
+			if rt and rt.root == root then
+				open_path(path)
+			end
+		end)
+	end
+	local ok, snacks = pcall(require, "snacks")
+	if ok and type(snacks) == "table" and snacks.picker and snacks.picker.pick then
+		local status_hl = require("diff_view.tree_view").status_hl
+		local items = {}
+		for i, f in ipairs(files) do
+			local worktree = f.worktree and not f.deleted and uv.fs_stat(root .. "/" .. f.path) ~= nil
+			items[i] = {
+				text = f.path,
+				file = f.path,
+				cwd = root,
+				dv_path = f.path,
+				dv_status = f.status or "",
+				dv_kind = f.kind,
+				preview = worktree and "file" or { text = picker_preview(f), loc = false },
+			}
+		end
+		snacks.picker.pick({
+			title = "Changed files",
+			items = items,
+			cwd = root,
+			preview = "preview",
+			format = function(item, picker)
+				local ret = {}
+				local st = item.dv_status
+				for c = 1, 2 do
+					local ch = st:sub(c, c)
+					ch = ch == "" and " " or ch
+					ret[#ret + 1] = { ch, status_hl(item.dv_kind, ch, c) or "Normal" }
+				end
+				ret[#ret + 1] = { " ", virtual = true }
+				vim.list_extend(ret, snacks.picker.format.filename(item, picker))
+				return ret
+			end,
+			confirm = function(picker, item)
+				picker:close()
+				if item then
+					choose(item.dv_path)
+				end
+			end,
+		})
+		return
+	end
+	vim.ui.select(files, {
+		prompt = "Changed files",
+		format_item = function(f)
+			return util.sanitize(("%-2s %s"):format(f.status or "", f.path))
+		end,
+	}, function(f)
+		if f then
+			choose(f.path)
+		end
+	end)
 end
 
 ----------------------------------------------------------------------------------------
@@ -884,6 +1013,40 @@ local function side_buffer()
 	return rt.log_buf
 end
 
+-- Scroll position of the side menu, kept while it is closed so it reopens where it was.
+local function remember_side_view()
+	local win = rt and rt.layout.side_win
+	if win and api.nvim_win_is_valid(win) then
+		rt.side_view = api.nvim_win_call(win, vim.fn.winsaveview)
+	end
+end
+
+-- Reopened side menu: cursor on what the main area shows (the tree buffer may have
+-- been redrawn while hidden, which loses its cursor), scrolled as it was if that
+-- row is still in view.
+local function reveal_shown(win)
+	local row
+	if rt.tv and rt.tree then
+		local idx = state.cursor_path and rt.tree:find(state.cursor_path, state.cursor_kind)
+		if not idx then
+			return
+		end
+		rt.tv:goto_node(idx)
+		row = rt.tv.row_of[idx]
+	elseif rt.log then
+		row = rt.log:reveal_selected()
+	end
+	local v = rt.side_view
+	if row and v and v.topline and row >= v.topline and row < v.topline + api.nvim_win_get_height(win) then
+		api.nvim_win_call(win, function()
+			vim.fn.winrestview({ topline = v.topline, lnum = row, col = 0 })
+		end)
+	end
+	if rt.tv then
+		rt.tv:update_sticky()
+	end
+end
+
 -- The side window went away (toggled off or closed): drop what hangs off it,
 -- such as the tree's sticky-header float.
 local function side_closed()
@@ -903,6 +1066,7 @@ function M.toggle_side(focus_only_open)
 			api.nvim_set_current_win(rt.layout.side_win)
 			return
 		end
+		remember_side_view()
 		rt.layout:close_side()
 		side_closed()
 		return
@@ -914,6 +1078,7 @@ function M.toggle_side(focus_only_open)
 	elseif rt.log then
 		rt.log.win = win
 	end
+	reveal_shown(win)
 	state.side_open = true
 end
 
@@ -1010,6 +1175,7 @@ local function show()
 	if state.side_open == false then
 		rt.layout:close_side()
 		side_closed()
+		rt.side_view = state.side_view
 	else
 		api.nvim_set_current_win(side_win)
 	end
@@ -1048,6 +1214,7 @@ local function show()
 		callback = function(ev)
 			local win = tonumber(ev.match)
 			if rt and win == rt.layout.side_win then
+				remember_side_view()
 				rt.layout.side_win = nil
 				side_closed()
 			end
@@ -1080,6 +1247,8 @@ local function save_state()
 		state.main_cursor = ok and line or nil
 	end
 	state.side_open = rt.layout:side_open()
+	remember_side_view()
+	state.side_view = rt.side_view
 end
 
 local function teardown()

@@ -349,9 +349,44 @@ local function notify_all()
 	end)
 end
 
+-- A font size change alters the cell size in pixels. Usually the rows and columns
+-- change too and VimResized re-reads it (connector.lua). When they do not, nothing
+-- tells Neovim: its server runs detached from the terminal, so it gets no SIGWINCH.
+-- So while a connector is open and Neovim has focus, re-read the size once a second
+-- (one ioctl, no redraw unless it changed). Only with the image renderer; stops on
+-- FocusLost and when the last connector closes.
+local poll_ms = 1000
+local poll_timer
+local focused = true
+
+local function poll_stop()
+	if poll_timer and not poll_timer:is_closing() then
+		poll_timer:stop()
+		poll_timer:close()
+	end
+	poll_timer = nil
+end
+
+local function poll_start()
+	if poll_timer or not focused or st.status ~= "kitty" or not next(listeners) then
+		return
+	end
+	poll_timer = uv.new_timer()
+	poll_timer:start(poll_ms, poll_ms, vim.schedule_wrap(function()
+		if st.status == "kitty" and M.remeasure() then
+			notify_all()
+		end
+	end))
+end
+
 local function set_status(status, reason)
 	local changed = st.status ~= status
 	st.status, st.reason = status, reason
+	if status == "kitty" then
+		poll_start()
+	else
+		poll_stop()
+	end
 	if changed and (status == "kitty" or status == "cells") then
 		notify_all()
 	end
@@ -412,6 +447,20 @@ local function install_watch()
 			end
 		end
 	end
+	api.nvim_create_autocmd("FocusLost", {
+		group = watch_group,
+		callback = function()
+			focused = false
+			poll_stop()
+		end,
+	})
+	api.nvim_create_autocmd("FocusGained", {
+		group = watch_group,
+		callback = function()
+			focused = true
+			poll_start()
+		end,
+	})
 	api.nvim_create_autocmd("UIEnter", { group = watch_group, callback = again })
 	api.nvim_create_autocmd("OptionSet", { group = watch_group, pattern = "termguicolors", callback = again })
 	api.nvim_create_autocmd("VimLeavePre", {
@@ -555,8 +604,12 @@ end
 --- Call fn(status) whenever the renderer flips. Returns an unsubscribe function.
 function M.on_change(key, fn)
 	listeners[key] = fn
+	poll_start()
 	return function()
 		listeners[key] = nil
+		if not next(listeners) then
+			poll_stop()
+		end
 	end
 end
 
@@ -584,6 +637,14 @@ end
 function M._set_measure(fn)
 	measure_override = fn
 	st.cell = nil
+end
+function M._polling()
+	return poll_timer ~= nil
+end
+function M._set_poll_ms(ms)
+	poll_ms = ms
+	poll_stop()
+	poll_start()
 end
 function M._reset(status, medium)
 	st.status, st.reason, st.medium, st.tmux, st.cell = status or "unknown", nil, medium or "file", false, nil

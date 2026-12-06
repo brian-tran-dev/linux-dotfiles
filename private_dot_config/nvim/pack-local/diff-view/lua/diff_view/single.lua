@@ -837,6 +837,35 @@ local function text_rows(win, lnum)
 	return 1
 end
 
+--- Filler (virtual) rows above buffer line `lnum`.
+local function fill_rows(win, lnum)
+	local ok, h = pcall(api.nvim_win_text_height, win, { start_row = lnum - 1, end_row = lnum - 1 })
+	return ok and h and h.fill or 0
+end
+
+--- Scroll `win` down by `n` screen rows, as CTRL-E would: filler rows one at a
+--- time, text lines whole. Stops at the last line.
+local function scroll_rows_down(win, n)
+	api.nvim_win_call(win, function()
+		local v = vim.fn.winsaveview()
+		local t, f = v.topline, v.topfill or 0
+		local last = api.nvim_buf_line_count(0)
+		while n > 0 do
+			if f > 0 then
+				local d = math.min(f, n)
+				f, n = f - d, n - d
+			elseif t < last then
+				n = n - text_rows(win, t)
+				t = t + 1
+				f = fill_rows(win, t)
+			else
+				break
+			end
+		end
+		vim.fn.winrestview({ topline = t, topfill = f })
+	end)
+end
+
 function V:_overlay_view_same()
 	local ov = self.overlay
 	if not ov or not api.nvim_win_is_valid(self.win) then
@@ -910,16 +939,26 @@ function V:_overlay_open(blk, at_end)
 		local start = ra - 1 - top + text_rows(win, a)
 		return start >= 0 and start + vis_rows <= height
 	end
+	-- Scroll as little as moving onto real lines would: entering downwards, the
+	-- block's last row ends at the bottom of the window; entering upwards, its first
+	-- row starts at the top.
 	if not visible_ok() then
-		api.nvim_win_call(win, function()
-			if a == 0 then
-				vim.fn.winrestview({ topline = 1, topfill = vis_rows })
-			elseif at_end then
-				vim.fn.winrestview({ topline = below or a, topfill = vis_rows })
-			else
-				vim.fn.winrestview({ topline = a, topfill = 0 })
-			end
-		end)
+		local ra = (a > 0 and not at_end) and vim.fn.screenpos(win, a, 1).row or 0
+		if ra > 0 then
+			local start = ra - 1 - text_top(win) + text_rows(win, a)
+			scroll_rows_down(win, start + vis_rows - height)
+		end
+		if not visible_ok() then
+			api.nvim_win_call(win, function()
+				if a == 0 then
+					vim.fn.winrestview({ topline = 1, topfill = vis_rows })
+				elseif at_end then
+					vim.fn.winrestview({ topline = below or a, topfill = vis_rows })
+				else
+					vim.fn.winrestview({ topline = a, topfill = 0 })
+				end
+			end)
+		end
 		self:render(true)
 	end
 	-- 2. float row (relative to the text area)

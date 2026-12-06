@@ -216,6 +216,58 @@ H.test("editable: overlay over deleted lines", function()
 end)
 
 ----------------------------------------------------------------------------------------
+H.test("editable: entering and leaving deleted lines scrolls like real lines", function()
+	vim.cmd("silent! only")
+	local old, new = {}, {}
+	for i = 1, 60 do
+		old[#old + 1] = "line " .. i
+		new[#new + 1] = "line " .. i
+	end
+	for i = 5, 1, -1 do
+		table.insert(old, 31, "gone " .. i) -- five deleted lines between line 30 and 31
+	end
+	local buf = real_buf(new)
+	local win = api.nvim_get_current_win()
+	local v = single.open({ win = win, old = { lines = old, ft = "", label = "old" }, new = { buf = buf }, opts = config.options })
+	local h = api.nvim_win_get_height(win)
+	local function view()
+		return api.nvim_win_call(win, vim.fn.winsaveview)
+	end
+	-- j on the bottom row with the block just below the window
+	vim.fn.winrestview({ topline = 30 - h + 1, lnum = 30 })
+	vim.cmd("redraw")
+	local top0 = view().topline
+	H.check("j at the bottom enters the block", v:key_down(1) == true)
+	local fwin = api.nvim_get_current_win()
+	H.check("scrolled only by the block's rows", view().topline == top0 + 5, { top0, view() })
+	H.check("block ends at the bottom of the window", api.nvim_win_get_position(fwin)[1] + api.nvim_win_get_height(fwin) == api.nvim_win_get_position(win)[1] + h)
+	for _ = 1, 5 do
+		api.nvim_feedkeys("j", "mx", false)
+	end
+	vim.cmd("redraw")
+	H.check("j past the block: one more row", api.nvim_get_current_win() == win and view().lnum == 31 and view().topline == top0 + 6, view())
+	-- k on the top row with the block just above the window
+	vim.fn.winrestview({ topline = 31, topfill = 0, lnum = 31 })
+	vim.cmd("redraw")
+	H.check("k at the top enters the block", v:key_up(1) == true)
+	fwin = api.nvim_get_current_win()
+	local vv = view()
+	H.check("block revealed at the top, nothing else moved", vv.topline == 31 and vv.topfill == 5, vv)
+	H.check("overlay on the first rows", api.nvim_win_get_position(fwin)[1] == api.nvim_win_get_position(win)[1])
+	for _ = 1, 5 do
+		api.nvim_feedkeys("k", "mx", false)
+	end
+	vim.cmd("redraw")
+	H.check("k past the block: one more row", api.nvim_get_current_win() == win and view().lnum == 30 and view().topline == 30, view())
+	-- in the middle of the window nothing scrolls at all
+	vim.fn.winrestview({ topline = 20, lnum = 30 })
+	vim.cmd("redraw")
+	v:key_down(1)
+	H.check("visible block: no scroll", api.nvim_win_call(win, vim.fn.winsaveview).topline == 20)
+	v:close()
+end)
+
+----------------------------------------------------------------------------------------
 H.test("read-only: composite buffer, statuscolumn, yank, row map", function()
 	local win = api.nvim_get_current_win()
 	local before_stc = vim.wo[win].statuscolumn

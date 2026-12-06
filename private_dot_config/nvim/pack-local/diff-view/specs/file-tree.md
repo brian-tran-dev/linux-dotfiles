@@ -14,6 +14,7 @@
 
 ## Moving
 - `j` / `k` (and arrows) move one row. The main area follows the cursor after a short delay (60 ms, `preview_debounce_ms`), so holding `j` does not diff every file on the way.
+- The row already shown in the main area (remembered by path, so a refresh that adds or removes files does not confuse it) is not opened again when the cursor lands on it.
 - On a file: the main area shows its diff in the current view mode.
 - On a folder: the main area shows the folder summary (below).
 - `<leader>j` / `<leader>k`: on a folder → next / previous row with the same parent (files or folders), skipping over its contents; on a file → next / previous sibling of its parent folder. At the end of the list nothing happens.
@@ -28,7 +29,8 @@
 - When parent folders of the top visible row are scrolled out of view, they are shown in a non-focusable floating window over the top of the tree, one row per ancestor, with the same indentation and icons (like VSCode's sticky scroll).
 - Height is at most half the tree window; the deepest ancestors are kept when it does not fit.
 - The last header row has an underline separator.
-- If the cursor would end up under the header, the tree scrolls so the cursor row stays visible.
+- If the cursor would end up under the header: when the view scrolled down (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`), the cursor moves to the first row below the header; when the cursor moved up into it (`k`, `gg`), the tree scrolls back so the cursor row stays visible. (Scrolling back after a wheel step used to undo the step: with three or more header rows the wheel stopped in the middle of the list.)
+- The list does not scroll past its end: the last row stays at the bottom of the window (Neovim would otherwise let the wheel scroll it up to the top).
 - Updated on `WinScrolled` and `CursorMoved` of the tree window, in O(depth).
 - Closed together with the side menu (Ctrl+s, `:close`, or any other way the tree window goes away).
 

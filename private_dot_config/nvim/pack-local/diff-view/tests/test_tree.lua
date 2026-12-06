@@ -178,6 +178,69 @@ H.test("sticky ancestor header", function()
 	vim.cmd("silent! only")
 end)
 
+H.test("mouse wheel scrolls the tree to its end under the sticky header", function()
+	-- runs in a child Neovim: WinScrolled and CursorMoved must fire by themselves
+	local c = H.child()
+	c.lua([[
+		local tree_view = require("diff_view.tree_view")
+		require("diff_view.highlights").setup()
+		vim.o.mouse = "a"
+		vim.o.scrolloff = 0
+		local function f(p)
+			return { path = p, status = " M", kind = "working", worktree = false, added = 1, removed = 0, old_sha = "a" .. p, new_sha = "b" .. p }
+		end
+		-- a/ b/ c/ d/ each have two children: four header rows inside d/
+		local files = { f("a/x.lua"), f("a/b/y.lua"), f("a/b/c/z.lua") }
+		for i = 1, 60 do
+			files[#files + 1] = f(("a/b/c/d/file%02d.lua"):format(i))
+		end
+		local opts = vim.tbl_extend("force", require("diff_view.config").options, { icons = false, preview_debounce_ms = 10 })
+		_G.tv = tree_view.new({ root = "/repo", tree = require("diff_view.tree").build(files, {}), opts = opts, on_preview = function() end, on_open = function() end })
+		vim.cmd("vsplit")
+		_G.win = vim.api.nvim_get_current_win()
+		vim.api.nvim_win_set_width(_G.win, 35)
+		_G.tv:set_win(_G.win)
+	]])
+	local info = c.lua([[return { count = vim.api.nvim_buf_line_count(_G.tv.buf), height = vim.api.nvim_win_get_height(_G.win) }]])
+	local max_top = info.count - info.height + 1
+	local function snap()
+		return c.lua([[
+			local top = vim.fn.line("w0", _G.win)
+			local header = _G.tv.sticky_win and vim.api.nvim_win_is_valid(_G.tv.sticky_win) and vim.api.nvim_win_get_height(_G.tv.sticky_win) or 0
+			return { top = top, cur = vim.api.nvim_win_get_cursor(_G.win)[1], header = header }
+		]])
+	end
+	local stuck_under = false
+	for _ = 1, 30 do
+		c.wheel("down", 5, 5)
+		local s = snap()
+		if s.header > 0 and s.cur < s.top + s.header then
+			stuck_under = true
+		end
+	end
+	local s = snap()
+	H.check("wheel reaches the end of the list", s.top == max_top, { s, max_top = max_top })
+	H.check("header shown with four rows", s.header == 4, s)
+	H.check("cursor kept below the header", not stuck_under and s.cur >= s.top + s.header, s)
+	for _ = 1, 3 do
+		c.wheel("down", 5, 5)
+	end
+	H.check("no scrolling past the last row", snap().top == max_top, snap())
+	-- k moving up into the header still scrolls the view back instead
+	c.lua([[vim.api.nvim_set_current_win(_G.win)]])
+	local before = snap()
+	for _ = 1, before.cur - before.top + 1 do
+		c.input("k")
+	end
+	local after = snap()
+	H.check("k under the header scrolls up", after.top < before.top and after.cur >= after.top + after.header, { before, after })
+	for _ = 1, 30 do
+		c.wheel("up", 5, 5)
+	end
+	H.check("wheel back to the top: no header", snap().top == 1 and snap().header == 0, snap())
+	c.stop()
+end)
+
 H.test("marks: files, folders, auto-clear", function()
 	marks.clear()
 	local repo = H.new_repo()

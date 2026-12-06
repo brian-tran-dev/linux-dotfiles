@@ -27,7 +27,7 @@
 - Session-only commands (removed when the session is hidden or ended):
   - `:dend` end the session and forget everything; `:dview single|multiple`; `:dinfo` branch/commit info float.
   - In `:diffCommit`: `:dnow` (HEAD vs its parent), `:dcmp <a> <b>` (two revisions, Tab completes), `:dwork` (back to working changes).
-- Keys in every session panel: `<C-s>` toggles the side menu (outside a session it stays the file explorer), `<leader>1`–`<leader>9` focus panel N (numbers in each winbar).
+- Keys in every session panel: `<C-s>` toggles the side menu (outside a session it stays the file explorer; reopened, its cursor is on the file shown), `<leader>1`–`<leader>9` focus panel N (numbers in each winbar). In `:diffCommit`, `<leader>ff` finds among the changed files only (snacks picker) and opens the pick's diff.
 - File tree: `j`/`k` preview, `<CR>`/`l` expand/collapse or focus the diff, `h` parent folder, `<leader>j`/`<leader>k` next/previous sibling folder, `ca` collapse others, `sa` expand all, `y` copy-path menu (2×2, hjkl + `<CR>`/`o`), `mv`/`md`/`mc`/`ma` mark read / unmark / clear / mark all. Status columns like lazygit (`M `, ` M`, `MM`, `R`, `??`).
 - History list (`:diffLog`): `<leader>j`/`<leader>k` next (older) / previous (newer) commit.
 - Diff panes: `<leader>j`/`<leader>k` next/previous change ("No more changes" at the ends). Your working-tree file is the real buffer: edit, save and use LSP in place.

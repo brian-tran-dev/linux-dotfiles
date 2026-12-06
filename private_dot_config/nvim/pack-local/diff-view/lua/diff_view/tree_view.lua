@@ -251,14 +251,36 @@ function TV:close_sticky()
 	self.sticky_win = nil
 end
 
+--- Keep the list from scrolling past its end: the last row stays at the bottom
+--- (mouse wheel and CTRL-E would otherwise scroll it up to the top of the window).
+function TV:_clamp_scroll(win, top, height)
+	local count = api.nvim_buf_line_count(self.buf)
+	local max_top = math.max(1, count - height + 1)
+	if top <= max_top then
+		return top
+	end
+	local view = api.nvim_win_call(win, vim.fn.winsaveview)
+	view.topline = max_top
+	view.lnum = math.max(max_top, math.min(view.lnum, count))
+	api.nvim_win_call(win, function()
+		vim.fn.winrestview(view)
+	end)
+	return vim.fn.line("w0", win)
+end
+
 function TV:update_sticky()
 	local win = self.win
 	if not (win and api.nvim_win_is_valid(win)) or not self.rows or #self.rows == 0 then
+		self._last_top = nil
 		return self:close_sticky()
 	end
-	local top = vim.fn.line("w0", win)
 	local height = api.nvim_win_get_height(win)
+	local top = self:_clamp_scroll(win, vim.fn.line("w0", win), height)
 	local cap = math.floor(height / 2)
+	-- the view moved down (wheel, CTRL-E, CTRL-D): the cursor follows below the header;
+	-- otherwise the cursor moved up into it (k, gg…): the view scrolls back instead
+	local scrolled_down = self._last_top ~= nil and top > self._last_top
+	self._last_top = top
 	local function hidden_ancestors(k)
 		local idx = self.rows[math.min(#self.rows, top + k)]
 		if not idx then
@@ -290,7 +312,10 @@ function TV:update_sticky()
 	end
 	-- keep the cursor out from under the header
 	local cur = api.nvim_win_get_cursor(win)[1]
-	if cur < top + #anc and top > 1 and not self._scrolling then
+	local below = top + #anc
+	if cur < below and top > 1 and scrolled_down and below <= api.nvim_buf_line_count(self.buf) then
+		api.nvim_win_set_cursor(win, { below, 0 })
+	elseif cur < below and top > 1 and not self._scrolling then
 		self._scrolling = true
 		local view = api.nvim_win_call(win, vim.fn.winsaveview)
 		view.topline = math.max(1, cur - #anc)
@@ -537,19 +562,17 @@ function M.new(o)
 	vim.bo[self.buf].bufhidden = "hide"
 	by_buf[self.buf] = self
 	self.group = api.nvim_create_augroup("diff_view_tree_" .. self.buf, { clear = true })
-	local last_previewed
+	-- what the main area shows, by path (node indices change when a refresh rebuilds
+	-- the tree), so landing on it again does not reopen it
 	local preview, _, close_preview = util.debounce(o.opts.preview_debounce_ms, function()
 		local idx = self:current()
-		if idx and idx ~= last_previewed and self.on_preview then
-			last_previewed = idx
+		local key = idx and self:_key(idx)
+		if key and key ~= self._previewed and self.on_preview then
+			self._previewed = key
 			self.on_preview(idx)
 		end
 	end)
 	self._close_preview = close_preview
-	self.force_preview = function()
-		last_previewed = nil
-		preview()
-	end
 	api.nvim_create_autocmd("CursorMoved", {
 		group = self.group,
 		buffer = self.buf,
@@ -588,6 +611,17 @@ function M.new(o)
 	self:recompute_marks()
 	self:map_keys()
 	return self
+end
+
+--- The main area now shows node `idx` (opened from elsewhere, e.g. the file
+--- picker): the cursor landing on it later does not open it a second time.
+function TV:set_previewed(idx)
+	self._previewed = self:_key(idx)
+end
+
+function TV:_key(idx)
+	local n = self.tree.nodes[idx]
+	return n and (n.kind .. ":" .. n.path) or nil
 end
 
 --- Attach to (or move to) a window.
@@ -644,6 +678,7 @@ api.nvim_set_decoration_provider(ns, {
 })
 
 M._ns = ns
+M.status_hl = status_hl
 M._by_buf = by_buf
 
 return M

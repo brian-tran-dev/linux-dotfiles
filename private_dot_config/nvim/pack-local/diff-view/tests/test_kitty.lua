@@ -333,6 +333,102 @@ H.test("connector in image mode", function()
 	vim.cmd("silent! only")
 end)
 
+H.test("synced scrolling sends one image per step", function()
+	-- runs in a child Neovim so WinScrolled fires by itself, with scroll sync and the
+	-- connector reacting to the same event as they do in a real session
+	local c = H.child()
+	c.lua([[
+		local kitty = require("diff_view.kitty")
+		require("diff_view.highlights").setup()
+		vim.o.scrolloff = 0
+		_G.sends = 0
+		kitty._set_sink(function(cmds)
+			for _, s in ipairs(cmds) do
+				if s:find("a=T", 1, true) then
+					_G.sends = _G.sends + 1
+				end
+			end
+		end)
+		kitty._set_measure(function()
+			return { w = 8, h = 16 }
+		end)
+		kitty._reset("kitty", "direct")
+		vim.cmd("only")
+		local right = vim.api.nvim_get_current_win()
+		vim.cmd("leftabove vsplit")
+		local gutter = vim.api.nvim_get_current_win()
+		vim.cmd("leftabove vsplit")
+		local left = vim.api.nvim_get_current_win()
+		vim.api.nvim_win_set_width(gutter, 5)
+		local old, new = {}, {}
+		for i = 1, 400 do
+			old[#old + 1] = "line " .. i
+			if i % 12 == 0 then
+				new[#new + 1] = "added " .. i -- an insertion every 12 lines
+			elseif i % 12 ~= 6 then
+				new[#new + 1] = "line " .. i -- and a deletion in between
+			end
+		end
+		_G.v = require("diff_view.multi").open({
+			left_win = left, gutter_win = gutter, right_win = right,
+			old = { lines = old, ft = "" }, new = { lines = new, ft = "" },
+			opts = require("diff_view.config").options,
+		})
+		vim.api.nvim_set_current_win(left)
+	]])
+	H.wait(3000, function()
+		return c.lua([[return #(_G.v.blocks or {}) > 0]])
+	end)
+	local before = c.lua([[return _G.sends]])
+	local steps = 12
+	for _ = 1, steps do
+		c.input("<C-e>")
+	end
+	local sent_n = c.lua([[return _G.sends]]) - before
+	H.check("images were sent while scrolling", sent_n > 0, sent_n)
+	H.check("at most one image per scroll step", sent_n <= steps, { sent = sent_n, steps = steps })
+	c.stop()
+end)
+
+H.test("font size change: the cell size is re-read while focused", function()
+	kitty._reset("kitty", "direct")
+	H.check("no check without connectors", not kitty._polling())
+	local px = { w = 8, h = 16 }
+	kitty._set_measure(function()
+		return px
+	end)
+	kitty.cell_size()
+	local calls = 0
+	local unsubscribe = kitty.on_change("test", function()
+		calls = calls + 1
+	end)
+	kitty._set_poll_ms(30)
+	H.check("checking while a connector listens", kitty._polling())
+	vim.wait(120)
+	H.check("unchanged size → no redraw", calls == 0, calls)
+	-- a bigger font that keeps the rows and columns (no VimResized)
+	px = { w = 10, h = 20 }
+	H.check("changed size → listeners redraw once", H.wait(1000, function()
+		return calls == 1
+	end) and (vim.wait(100) or true) and calls == 1, calls)
+	H.check("new size in use", kitty.cell_size().h == 20)
+	api.nvim_exec_autocmds("FocusLost", {})
+	H.check("no checks while unfocused", not kitty._polling())
+	api.nvim_exec_autocmds("FocusGained", {})
+	H.check("checks again when focused", kitty._polling())
+	kitty._reset("cells")
+	kitty._set_poll_ms(30)
+	H.check("no checks with the block-character renderer", not kitty._polling())
+	kitty._reset("kitty", "direct")
+	kitty._set_poll_ms(30)
+	unsubscribe()
+	H.check("check stops with the last connector", not kitty._polling())
+	kitty._set_poll_ms(1000)
+	kitty._set_measure(function()
+		return { w = 8, h = 16 }
+	end)
+end)
+
 H.test("conflict fills use the side colour", function()
 	kitty._reset("kitty", "direct")
 	local left, gutter, right = layout()

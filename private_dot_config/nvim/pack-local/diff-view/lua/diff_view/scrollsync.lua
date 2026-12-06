@@ -174,6 +174,16 @@ function M._on_scrolled(wins)
 	end
 end
 
+--- Inside a WinScrolled handler: apply the synced scrolls for this event now
+--- (idempotent; the module's own handler then finds nothing left to do). Listeners
+--- that draw from both panes (connector gutters) call it first, so they draw the
+--- final layout once instead of a half-synced one and then the final one.
+function M.settle()
+	if group then
+		M._on_scrolled()
+	end
+end
+
 local function ensure_autocmd()
 	if group then
 		return

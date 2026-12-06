@@ -522,6 +522,25 @@ function Log:prev_commit()
 	return self:_jump(-1)
 end
 
+--- Put the cursor on the selected commit unless it is already inside that commit's
+--- block (the side menu was reopened). Returns the cursor row.
+function Log:reveal_selected()
+	if not (self.win and api.nvim_win_is_valid(self.win) and api.nvim_win_get_buf(self.win) == self.buf) then
+		return nil
+	end
+	local i = self.selected
+	local s = i and self.starts[i]
+	if not s then
+		return nil
+	end
+	local cur = self:_cursor()
+	if self:_index_at(cur) ~= i then
+		self:_set_cursor(s)
+		cur = s
+	end
+	return cur
+end
+
 ---@return DVLogCommit|nil
 function Log:current()
 	return self.list[self.selected or 0]

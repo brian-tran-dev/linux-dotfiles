@@ -97,6 +97,40 @@ function H.wait(ms, cond)
 	return ok
 end
 
+--- A child Neovim (embedded, headless) with this plugin on its runtimepath, for
+--- behaviour that needs the real main loop: WinScrolled / CursorMoved firing on their
+--- own, mouse wheel input. c.lua(code, ...) runs Lua there and returns its result;
+--- c.input(keys) and c.wheel(dir, row, col) type into it; c.stop() ends it.
+function H.child()
+	local chan = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "--clean", "-n", "-i", "NONE" }, { rpc = true })
+	assert(chan > 0, "could not start a child nvim")
+	local c = {}
+	function c.lua(code, ...)
+		return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... })
+	end
+	--- Keys are handled by the child's main loop. After each one, wake the loop once
+	--- more with nothing typed, as a real terminal does all the time (timers, replies,
+	--- redraws): autocmds for changes made by other autocmds fire on that wake-up.
+	local function settle()
+		vim.wait(30)
+		vim.rpcrequest(chan, "nvim_eval", "0")
+		vim.wait(10)
+	end
+	function c.input(keys)
+		vim.rpcrequest(chan, "nvim_input", keys)
+		settle()
+	end
+	function c.wheel(dir, row, col)
+		vim.rpcrequest(chan, "nvim_input_mouse", "wheel", dir, "", 0, row, col)
+		settle()
+	end
+	function c.stop()
+		pcall(vim.fn.jobstop, chan)
+	end
+	c.lua("vim.opt.runtimepath:append(...); vim.opt.runtimepath:append(select(2, ...)); vim.o.swapfile = false", pack_local .. "/core", H.plugin_root)
+	return c
+end
+
 function H.finish(label)
 	print(("%s: %d passed, %d failed"):format(label or "tests", H.passed, H.failures))
 	if H.failures > 0 then

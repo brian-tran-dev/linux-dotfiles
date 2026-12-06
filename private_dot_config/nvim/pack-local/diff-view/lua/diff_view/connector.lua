@@ -219,6 +219,8 @@ function M.new(o)
 		callback = function()
 			local ev = vim.v.event
 			if ev[tostring(self.left_win)] or ev[tostring(self.right_win)] or ev[tostring(self.gutter_win)] then
+				-- the other pane follows this scroll: let it move first, then draw once
+				require("diff_view.scrollsync").settle()
 				self:redraw()
 			end
 		end,
@@ -229,7 +231,8 @@ function M.new(o)
 			self:redraw()
 		end,
 	})
-	-- image renderer: new colours, a font change, or a terminal that may have dropped images
+	-- image renderer: new colours, a resize, or a terminal that may have dropped images
+	-- (a font size change that keeps the rows and columns: kitty.lua re-checks it)
 	api.nvim_create_autocmd("ColorScheme", {
 		group = self.group,
 		callback = function()
@@ -250,6 +253,7 @@ function M.new(o)
 		group = self.group,
 		callback = function()
 			if self.img then
+				kitty.remeasure()
 				self:redraw(true)
 			end
 		end,

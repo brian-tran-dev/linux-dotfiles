@@ -4,6 +4,7 @@
 - Each session uses one tab page: side menu on the left, main area on the right.
 - Side menu width: 35 columns by default (`side_width`), fixed (`winfixwidth`); open when a session starts.
 - `<C-s>` toggles the side menu: hidden → open and focus; shown → close. The main area takes the freed width.
+- Reopened, the side menu puts its cursor on what the main area shows (the file or folder in the tree, the commit in the history list) and keeps its earlier scroll position when that row is still in view. The tree may have been redrawn while hidden (refresh on focus, counts after an edit), and Neovim resets a hidden buffer's cursor to line 1 when its lines are replaced, so the row is set explicitly.
 
 ## Numbered panels
 - Every panel's winbar starts with its number, e.g. `[1] Files`, `[2] src/app.ts`.

@@ -174,6 +174,118 @@ H.test("sticky header closes with the side menu", function()
 	api.nvim_win_set_cursor(rt.layout.side_win, { 2, 0 })
 end)
 
+local function row_of(name)
+	for i, l in ipairs(rows()) do
+		if l:find(name, 1, true) then
+			return i
+		end
+	end
+end
+
+--- Wait until the main area shows `path` (a working-tree file: its real buffer).
+local function wait_entry(path)
+	return H.wait(3000, function()
+		local _, rt = state()
+		local buf = vim.fn.bufnr(repo .. "/" .. path)
+		return rt and rt.view and rt.entry and rt.entry.path == path and buf > 0 and vim.tbl_contains(rt.view:buffers(), buf)
+	end)
+end
+
+H.test("side menu reopens on the shown file", function()
+	local _, rt = state()
+	local win = rt.layout.side_win
+	api.nvim_set_current_win(win)
+	local row = row_of("README.md")
+	api.nvim_win_set_cursor(win, { row, 0 })
+	api.nvim_exec_autocmds("CursorMoved", { buffer = rt.tv.buf })
+	H.check("README.md shown", wait_entry("README.md"))
+	local view = rt.view
+	session.toggle_side()
+	-- a refresh or a count update while hidden redraws the tree buffer, which resets
+	-- the cursor Neovim would restore to line 1
+	rt.tv:render(rt.tv:current())
+	session.toggle_side()
+	H.check("cursor back on the shown file", api.nvim_win_get_cursor(rt.layout.side_win)[1] == row, api.nvim_win_get_cursor(rt.layout.side_win))
+	api.nvim_exec_autocmds("CursorMoved", { buffer = rt.tv.buf })
+	vim.wait(60)
+	H.check("landing on it does not open it again", rt.view == view)
+	-- closed by :close instead of <C-s>
+	api.nvim_win_close(rt.layout.side_win, true)
+	rt.tv:render(rt.tv:current())
+	session.toggle_side()
+	H.check("also after :close", api.nvim_win_get_cursor(rt.layout.side_win)[1] == row)
+end)
+
+H.test("<leader>ff picks among the tree's files (commit sessions)", function()
+	local _, rt = state()
+	H.check("mapped on the tree", keys.has(rt.tv.buf, "n", "<leader>ff"))
+	H.check("mapped on the diff pane", keys.has(rt.view:buffers()[1], "n", "<leader>ff"))
+	-- vim.ui.select when snacks.nvim is not installed
+	local orig_select = vim.ui.select
+	local listed
+	vim.ui.select = function(items, o, cb)
+		listed = vim.tbl_map(function(f)
+			return o.format_item(f)
+		end, items)
+		for _, f in ipairs(items) do
+			if f.path == "new.txt" then
+				return cb(f)
+			end
+		end
+	end
+	api.nvim_set_current_win(rt.layout.side_win)
+	feed(" ff")
+	vim.ui.select = orig_select
+	H.check("only the changed files are listed", listed and #listed == 3 and table.concat(listed, "\n"):find("?? new.txt", 1, true) ~= nil, listed)
+	H.check("picked file opens", wait_entry("new.txt"))
+	H.wait(500, function()
+		return api.nvim_get_current_win() == rt.layout:panes()[1]
+	end)
+	H.check("its pane gets the focus", api.nvim_get_current_win() == rt.layout:panes()[1])
+	H.check("tree cursor follows", api.nvim_win_get_cursor(rt.layout.side_win)[1] == row_of("new.txt"))
+
+	-- snacks.nvim picker when installed (stubbed here)
+	local captured
+	package.loaded.snacks = {
+		picker = {
+			pick = function(o)
+				captured = o
+			end,
+			format = {
+				filename = function(item)
+					return { { item.file, "SnacksPickerFile" } }
+				end,
+			},
+		},
+	}
+	session.toggle_side() -- pick while the side menu is hidden
+	session.find_file()
+	package.loaded.snacks = nil
+	H.check("snacks picker opened", captured ~= nil and #captured.items == 3, captured and #captured.items)
+	local item
+	for _, it in ipairs(captured.items) do
+		if it.dv_path == "README.md" then
+			item = it
+		end
+	end
+	H.check("working-tree files preview the file", item and item.preview == "file" and item.cwd == repo, item)
+	local fmt = captured.format(item, {})
+	H.check("rows show status then name", fmt[1][1] == " " and fmt[2][1] == "M" and fmt[#fmt][1] == "README.md", fmt)
+	local closed = false
+	captured.confirm({ close = function()
+		closed = true
+	end }, item)
+	H.check("picker closed on confirm", closed)
+	H.check("snacks pick opens the file", wait_entry("README.md"))
+	session.toggle_side()
+	H.check("reopened menu on the picked file", api.nvim_win_get_cursor(rt.layout.side_win)[1] == row_of("README.md"))
+	-- back to src/a.lua for the tests below
+	api.nvim_set_current_win(rt.layout.side_win)
+	api.nvim_win_set_cursor(rt.layout.side_win, { row_of("a.lua"), 0 })
+	api.nvim_exec_autocmds("CursorMoved", { buffer = rt.tv.buf })
+	H.check("a.lua again", wait_entry("src/a.lua"))
+end)
+
 H.test(":diffToggle hides and restores with state and marks", function()
 	local _, rt = state()
 	marks.mark(repo, { rt.entry })
@@ -255,6 +367,7 @@ H.test("conflict session", function()
 	local buf = vim.fn.bufnr(crepo .. "/c.txt")
 	local view_bufs = rt.view:buffers()
 	H.check("accept keys mapped", keys.has(view_bufs[1], "n", "<leader>ao"))
+	H.check("no <leader>ff in conflict sessions", not keys.has(view_bufs[1], "n", "<leader>ff") and not keys.has(rt.tv.buf, "n", "<leader>ff"))
 	api.nvim_set_current_win(rt.layout:panes()[1])
 	api.nvim_win_set_cursor(0, { 2, 0 })
 	feed(" ao")
@@ -290,6 +403,14 @@ H.test("log session", function()
 	local _, rt = state()
 	H.check("newest commit first", rt.entry and rt.entry.commit.subject == "second", rt.entry and rt.entry.commit)
 	H.check("log commands: no :DNow", vim.fn.exists(":DNow") == 0 and vim.fn.exists(":DInfo") == 2)
+	H.check("no <leader>ff in history sessions", not keys.has(rt.log_buf, "n", "<leader>ff"))
+	-- the cursor wandered to another commit; reopening the menu brings it back to the shown one
+	local side = rt.layout.side_win
+	api.nvim_win_set_cursor(side, { api.nvim_buf_line_count(rt.log_buf), 0 })
+	session.toggle_side()
+	session.toggle_side()
+	local cur = api.nvim_win_get_cursor(rt.layout.side_win)[1]
+	H.check("history menu reopens on the shown commit", rt.log:_index_at(cur) == rt.log.selected, { cur, rt.log.selected })
 	vim.cmd("DEnd")
 end)
 
