@@ -541,11 +541,21 @@ function M.open_multi(o)
 	local b2 = link_blocks(self.data.ranges.result, self.data.ranges.theirs)
 	if okc then
 		if valid_win(o.gutter1_win) then
-			self.conn1 = connector.new({ gutter_win = o.gutter1_win, left_win = o.ours_win, right_win = o.result_win })
+			self.conn1 = connector.new({
+				gutter_win = o.gutter1_win,
+				left_win = o.ours_win,
+				right_win = o.result_win,
+				fill = { left = "DiffViewOurs", right = "DiffViewOurs" },
+			})
 			self.conn1:set_blocks(b1)
 		end
 		if valid_win(o.gutter2_win) then
-			self.conn2 = connector.new({ gutter_win = o.gutter2_win, left_win = o.result_win, right_win = o.theirs_win })
+			self.conn2 = connector.new({
+				gutter_win = o.gutter2_win,
+				left_win = o.result_win,
+				right_win = o.theirs_win,
+				fill = { left = "DiffViewTheirs", right = "DiffViewTheirs" },
+			})
 			self.conn2:set_blocks(b2)
 		end
 	end

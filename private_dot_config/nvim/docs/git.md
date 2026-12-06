@@ -17,6 +17,7 @@
 ## diff-view (pack-local, replaces codediff.nvim)
 - Git diffs, conflicts and file history in their own tab: side menu on the left, diff on the right.
 - Two view modes: `single` (VSCode style, one pane, deleted lines shown in place) and `multiple` (JetBrains style, old | new side by side with connector bands and synced scrolling). Default `single`; switch with `:dview single|multiple`.
+- Connector bands are smooth anti-aliased curves (IntelliJ style) in terminals with Kitty graphics: Kitty, Ghostty, herdr inside them, tmux with `allow-passthrough on`. Elsewhere (Neovide, other terminals) they are drawn with block characters. `:DiffViewInfo` shows which one is used and why; option `connector_renderer = "auto" | "kitty" | "cells"`.
 - Global commands (type them in lowercase, they expand):
   - `:diffCommit` — review everything not committed yet (staged, unstaged, untracked) against `HEAD`.
   - `:diffConflict` — resolve merge/rebase/cherry-pick conflicts.

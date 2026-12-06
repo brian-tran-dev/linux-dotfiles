@@ -18,9 +18,24 @@
 - The cursor line is mirrored as a highlighted line on the other side.
 
 ## Connector drawing
+Two renderers; option `connector_renderer` (`"auto"`) picks one (see [highlights-options.md](highlights-options.md)).
+
+### Image connectors (Kitty graphics)
+- Like IntelliJ's diff divider: each band's top and bottom edges are cubic Béziers from the left rows to the right rows, control points at 30% / 70% of the gutter width, drawn as one anti-aliased image per gutter (`ribbon.lua`).
+- Fill = the panes' line colours, so a band continues the highlighted lines on both sides: deleted blocks `DiffViewDelete`, added `DiffViewAdd`, changed blocks a left → right gradient from one to the other. A 1 px edge line in the stronger tint (`DiffViewConnectorDelete` / `…Add`) outlines each band. A side with no lines tapers to a thin line on the boundary.
+- The image is drawn at the terminal's real cell size in pixels (read from the terminal, option `kitty_cell_px` when it reports none), transmitted with a virtual placement and shown through Unicode placeholders (`U+10EEEE` + row/column diacritics, image id in the foreground colour) in the gutter buffer, so Neovim moves and clips it like text (`kitty.lua`).
+- Redrawn on scroll, resize, colour scheme change and focus gain; an unchanged view is not re-sent. Two image ids alternate so the old image stays on screen until the new one has arrived (no flicker).
+- Transfer: a temp file the terminal reads and deletes (`t=t`), in Neovim's own temp dir with `tty-graphics-protocol` in the name; files the terminal did not read are removed after 3 s and when Neovim exits. Inline base64 chunks when the terminal refuses temp files.
+- Detection (`"auto"`): needs a terminal UI (not Neovide), `termguicolors` and LuaJIT. Outside tmux, a graphics query (inline and temp file) followed by DA1 is sent once per Neovim; an `OK` before the DA1 reply means supported. This covers Kitty, Ghostty and herdr running in them (herdr decodes the images from its panes and redraws them). Inside tmux (it answers DA1 itself and swallows replies), `tmux` is asked for `allow-passthrough` and the client terminal (kitty or ghostty) and commands are wrapped for DCS passthrough. Re-checked when a UI attaches or `termguicolors` changes.
+- Until detection answers, and whenever it fails, block characters are drawn. An error reply for one of our images drops temp files, then images.
+- `:DiffViewInfo` shows the renderer in use and why.
+
+### Block characters
 - Each band's top and bottom edge follow an S-curve (`3t² − 2t³`) from the left rows to the right rows across the gutter width.
 - Drawn with cell characters: full blocks for the band body, upper/lower half blocks for half-row precision at the edges.
-- Only blocks visible in either pane are drawn; work per redraw is O(gutter width × visible rows).
+
+### Both
+- Only blocks visible in either pane are drawn; work per redraw is O(gutter width × visible rows) (image: about 3 ms for a full-height gutter).
 - Blocks partly scrolled out are clipped at the window edge.
 
 ## Navigation

@@ -13,6 +13,11 @@ M.defaults = {
 	max_cost = 4096,
 	flatten_dirs = true,
 	icons = true,
+	-- connector gutters: "auto" draws smooth image ribbons when the terminal supports
+	-- Kitty graphics (Kitty, Ghostty, herdr in those; tmux with allow-passthrough),
+	-- else block characters; "kitty" / "cells" force one
+	connector_renderer = "auto",
+	kitty_cell_px = nil, -- { w, h }: cell size in pixels when the terminal does not report it
 }
 
 M.options = vim.deepcopy(M.defaults)
@@ -21,6 +26,10 @@ function M.setup(opts)
 	M.options = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
 	if M.options.default_view ~= "single" and M.options.default_view ~= "multiple" then
 		M.options.default_view = "single"
+	end
+	local r = M.options.connector_renderer
+	if r ~= "auto" and r ~= "kitty" and r ~= "cells" then
+		M.options.connector_renderer = "auto"
 	end
 	return M.options
 end

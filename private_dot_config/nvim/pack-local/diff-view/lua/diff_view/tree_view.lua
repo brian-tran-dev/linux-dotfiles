@@ -576,6 +576,15 @@ function M.new(o)
 			end
 		end,
 	})
+	-- the header floats over the tree window: it goes when that window does
+	api.nvim_create_autocmd("WinClosed", {
+		group = self.group,
+		callback = function(ev)
+			if tonumber(ev.match) == self.win then
+				self:close_sticky()
+			end
+		end,
+	})
 	self:recompute_marks()
 	self:map_keys()
 	return self

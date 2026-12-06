@@ -14,6 +14,7 @@ Applies to every plugin under `pack-local/`.
 - Each plugin has a hard size cap (default 20 MB); evict least-recently-used entries when over the cap.
 - Cache keys are immutable content (commit hash, blob/content hash) so entries never go stale; entries for files that no longer exist are dropped on cleanup.
 - Cache files are created with mode `0600`.
+- Terminal graphics hand-off files (Kitty `t=t`) are not caches: they go in Neovim's own temp dir (`vim.fn.tempname()`'s folder, removed when Neovim exits), the terminal deletes each one when it reads it, and the plugin removes any it did not read within seconds. They hold only rendered pixels.
 - `:PackLocalCacheClear [plugin]` must clear the plugin's cache.
 
 ## Logs
@@ -22,7 +23,8 @@ Applies to every plugin under `pack-local/`.
 
 ## External processes
 - Spawn with `vim.system({ argv... })` argument lists only; never build shell command strings, never use `vim.fn.system("...")` with interpolation, never `os.execute`.
-- Only run local, well-known binaries (`git`, `cargo`, `strip`).
+- Only run local, well-known binaries (`git`, `cargo`, `strip`; `tmux` only for read-only queries such as `show-options` / `display-message -p`).
+- Escape sequences sent to the host terminal (`nvim_ui_send`) are limited to capability queries and drawing; replies are parsed as data.
 
 ## Untrusted content
 - Treat LSP responses, commit messages, author names, buffer text and markdown as data.

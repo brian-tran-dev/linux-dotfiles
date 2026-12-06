@@ -1,9 +1,15 @@
 -- Connector gutter between two panes (multi view, conflict three-pane view): joins each
--- changed block on the left to its block on the right with a filled band whose edges
--- follow an S-curve (3t² − 2t³), drawn with full / upper-half / lower-half blocks.
--- Only blocks visible in either pane are drawn: O(gutter width × visible rows).
+-- changed block on the left to its block on the right with a filled band.
+--
+-- Two renderers (specs/multi-view.md "Connector drawing"):
+--   kitty  anti-aliased Bézier ribbons drawn as an image (ribbon.lua) and shown through
+--          Kitty graphics Unicode placeholders (kitty.lua), when the terminal supports it;
+--   cells  edges follow an S-curve (3t² − 2t³), drawn with full / upper / lower half blocks.
+-- Only blocks visible in either pane are drawn.
 local api = vim.api
 local util = require("diff_view.util")
+local kitty = require("diff_view.kitty")
+local has_ribbon, ribbon = pcall(require, "diff_view.ribbon")
 
 local M = {}
 
@@ -103,6 +109,44 @@ function M.raster(blocks, view)
 	return rows
 end
 
+--- Ribbons for the image renderer: band ends in gutter rows (fractional), exact
+--- boundaries for zero-line sides. Same visibility rules as M.raster. Pure.
+function M.ribbons(blocks, view)
+	local H = view.height
+	local out = {}
+	local function side(start, count, top, off)
+		if count > 0 then
+			return start - top + off, start + count - top + off
+		end
+		local b = start + 1 - top + off
+		return b, b
+	end
+	local lo, hi, first = 1, #blocks, #blocks + 1
+	while lo <= hi do
+		local mid = math.floor((lo + hi) / 2)
+		local b = blocks[mid]
+		local _, lb = side(b[1], b[2], view.ltop, view.loff)
+		local _, rb = side(b[3], b[4], view.rtop, view.roff)
+		if math.max(lb, rb) > -1 then
+			first = mid
+			hi = mid - 1
+		else
+			lo = mid + 1
+		end
+	end
+	for i = first, #blocks do
+		local b = blocks[i]
+		local lt, lb = side(b[1], b[2], view.ltop, view.loff)
+		local rt, rb = side(b[3], b[4], view.rtop, view.roff)
+		if lt > H + 1 and rt > H + 1 then
+			break
+		end
+		local kind = b.kind or (b[2] == 0 and "add" or (b[4] == 0 and "delete" or "change"))
+		out[#out + 1] = { lt = lt, lb = lb, rt = rt, rb = rb, kind = kind }
+	end
+	return out
+end
+
 --- Text and highlight runs for rasterized rows.
 local function render_rows(rows, W, H)
 	local lines, marks = {}, {}
@@ -139,13 +183,16 @@ local function render_rows(rows, W, H)
 end
 M._render_rows = render_rows
 
----@param o { gutter_win: integer, left_win: integer, right_win: integer }
+---@param o { gutter_win: integer, left_win: integer, right_win: integer, fill?: { left: string, right: string } }
+--- `fill` names the highlight groups whose background colours the ribbons (image
+--- renderer); default: the multi view's deleted (left) and added (right) line colours.
 ---@return DVConnector
 function M.new(o)
 	local self = setmetatable({
 		gutter_win = o.gutter_win,
 		left_win = o.left_win,
 		right_win = o.right_win,
+		fill = o.fill,
 		blocks = {},
 		closed = false,
 	}, C)
@@ -182,6 +229,35 @@ function M.new(o)
 			self:redraw()
 		end,
 	})
+	-- image renderer: new colours, a font change, or a terminal that may have dropped images
+	api.nvim_create_autocmd("ColorScheme", {
+		group = self.group,
+		callback = function()
+			self:_define_groups()
+			self:redraw(true)
+		end,
+	})
+	api.nvim_create_autocmd("VimResized", {
+		group = self.group,
+		callback = function()
+			if self.img then
+				kitty.remeasure()
+				self:redraw(true)
+			end
+		end,
+	})
+	api.nvim_create_autocmd("FocusGained", {
+		group = self.group,
+		callback = function()
+			if self.img then
+				self:redraw(true)
+			end
+		end,
+	})
+	self.unsubscribe = kitty.on_change("connector" .. self.buf, function()
+		self:redraw(true)
+	end)
+	kitty.resolve()
 	return self
 end
 
@@ -211,11 +287,142 @@ function C:view()
 	}
 end
 
-function C:redraw()
+local function hl_color(name, key)
+	local ok, hl = pcall(api.nvim_get_hl, 0, { name = name, link = false })
+	return ok and hl and hl[key] or nil
+end
+
+local function rgb(c)
+	return math.floor(c / 65536) % 256, math.floor(c / 256) % 256, c % 256
+end
+
+--- `c` pushed further from `base` (a stronger tint for edge lines).
+local function intensify(c, base, k)
+	local r, g, b = rgb(c)
+	local br, bg, bb = rgb(base)
+	local function m(x, y)
+		local v = math.floor(y + (x - y) * k + 0.5)
+		return math.max(0, math.min(255, v))
+	end
+	return m(r, br) * 65536 + m(g, bg) * 256 + m(b, bb)
+end
+
+--- Ribbon colours: fill = the panes' line colours, edge = a stronger tint.
+function C:_palette()
+	local base = hl_color("Normal", "bg") or (vim.o.background == "light" and 0xffffff or 0x1a1b26)
+	if self.fill then
+		local l = hl_color(self.fill.left, "bg") or base
+		local r = hl_color(self.fill.right, "bg") or base
+		local p = { fill_l = l, fill_r = r, edge_l = intensify(l, base, 2.2), edge_r = intensify(r, base, 2.2) }
+		return { add = p, delete = p, change = p }
+	end
+	local add = hl_color("DiffViewAdd", "bg") or base
+	local del = hl_color("DiffViewDelete", "bg") or base
+	local adde = hl_color("DiffViewConnectorAdd", "fg") or intensify(add, base, 2.2)
+	local dele = hl_color("DiffViewConnectorDelete", "fg") or intensify(del, base, 2.2)
+	return {
+		add = { fill_l = add, fill_r = add, edge_l = adde, edge_r = adde },
+		delete = { fill_l = del, fill_r = del, edge_l = dele, edge_r = dele },
+		change = { fill_l = del, fill_r = add, edge_l = dele, edge_r = adde },
+	}
+end
+
+--- Highlight groups whose foreground names each image id (placeholder cells).
+function C:_define_groups()
+	if not self.img then
+		return
+	end
+	for i, id in ipairs(self.img.ids) do
+		self.img.groups[i] = "DiffViewConnectorImage" .. id
+		api.nvim_set_hl(0, self.img.groups[i], { fg = kitty.id_color(id) })
+	end
+end
+
+function C:_drop_image()
+	local img = self.img
+	if not img then
+		return
+	end
+	self.img = nil
+	kitty.delete(img.ids)
+	for _, g in ipairs(img.groups) do
+		pcall(api.nvim_set_hl, 0, g, {})
+	end
+	if api.nvim_buf_is_valid(self.buf) then
+		api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
+	end
+end
+
+local function key_of(ribbons, palette, w, h, ch)
+	local parts = { w, h, ch }
+	for _, k in ipairs({ "add", "delete", "change" }) do
+		local p = palette[k]
+		parts[#parts + 1] = ("%x/%x/%x/%x"):format(p.fill_l, p.fill_r, p.edge_l, p.edge_r)
+	end
+	for _, r in ipairs(ribbons) do
+		parts[#parts + 1] = ("%s%d,%d,%d,%d"):format(
+			r.kind:sub(1, 1),
+			math.floor(r.lt * ch + 0.5),
+			math.floor(r.lb * ch + 0.5),
+			math.floor(r.rt * ch + 0.5),
+			math.floor(r.rb * ch + 0.5)
+		)
+	end
+	return table.concat(parts, ";")
+end
+
+--- Draw with the image renderer. False when it cannot (caller falls back to cells).
+function C:_draw_image(v, force)
+	local cols, rows = v.width, v.height
+	if cols <= 0 or rows <= 0 or cols > kitty.MAX_CELLS or rows > kitty.MAX_CELLS then
+		return false
+	end
+	if not self.img then
+		self.img = { ids = { kitty.alloc_id(), kitty.alloc_id() }, groups = {}, cur = 2 }
+		self:_define_groups()
+	end
+	local img = self.img
+	if img.cols ~= cols or img.rows ~= rows then
+		util.set_lines(self.buf, kitty.placeholder_lines(cols, rows))
+		img.cols, img.rows, img.key = cols, rows, nil
+	end
+	local cell = kitty.cell_size()
+	local ribbons = M.ribbons(self.blocks, v)
+	local palette = self:_palette()
+	local key = key_of(ribbons, palette, cols * cell.w, rows * cell.h, cell.h)
+	if force or key ~= img.key then
+		local w, h = cols * cell.w, rows * cell.h
+		local rgba = ribbon.raster({ w = w, h = h, ch = cell.h, ribbons = ribbons, palette = palette })
+		-- two ids, alternating: the cells switch to the new image only once it is sent,
+		-- so the old one stays on screen until then (no flicker)
+		local nxt = img.cur % 2 + 1
+		if not kitty.transmit(img.ids[nxt], rgba, w, h, cols, rows) then
+			return false
+		end
+		img.cur, img.key = nxt, key
+		api.nvim_buf_clear_namespace(self.buf, ns, 0, -1)
+		api.nvim_buf_set_extmark(self.buf, ns, 0, 0, {
+			end_row = rows,
+			end_col = 0,
+			hl_group = img.groups[nxt],
+			strict = false,
+		})
+	end
+	return true
+end
+
+function C:redraw(force)
 	if not self:_valid() then
 		return
 	end
 	local v = self:view()
+	if has_ribbon and kitty.status() == "kitty" and self:_draw_image(v, force) then
+		self:_keep_top()
+		return
+	end
+	if self.img then
+		self:_drop_image()
+	end
 	local rows = M.raster(self.blocks, v)
 	local lines, marks = render_rows(rows, v.width, v.height)
 	util.set_lines(self.buf, lines)
@@ -223,7 +430,11 @@ function C:redraw()
 	for _, m in ipairs(marks) do
 		api.nvim_buf_set_extmark(self.buf, ns, m[1], m[2], { end_col = m[3], hl_group = m[4], strict = false })
 	end
-	-- keep the gutter itself unscrolled
+	self:_keep_top()
+end
+
+--- Keep the gutter itself unscrolled.
+function C:_keep_top()
 	if vim.fn.line("w0", self.gutter_win) ~= 1 then
 		api.nvim_win_call(self.gutter_win, function()
 			vim.fn.winrestview({ topline = 1, lnum = 1, leftcol = 0 })
@@ -242,6 +453,10 @@ function C:close()
 	end
 	self.closed = true
 	pcall(api.nvim_del_augroup_by_id, self.group)
+	if self.unsubscribe then
+		self.unsubscribe()
+	end
+	self:_drop_image()
 	require("diff_view.diffctl").release(self.gutter_win, self.buf)
 end
 

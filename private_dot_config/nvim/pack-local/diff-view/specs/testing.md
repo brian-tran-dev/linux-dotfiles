@@ -9,11 +9,12 @@
 - Sessions: start, replace, `:diffToggle` hide/restore (state and marks kept), "No diff session", `:dend` (everything gone, commands and keys removed from every buffer, including real file buffers and shadowed mappings restored).
 - Commands: abbreviations expand only as the whole command; `:dcmp` completion; local commands missing outside a session.
 - Comparisons: two-column status for `M `, ` M`, `MM`, `A `, `RM`, ` R` (unstaged move), `??`, ignored files hidden, real index unchanged, temporary index deleted.
-- Tree: sorting, flattening, `j`/`k` preview, `<leader>j`/`<leader>k`, `h`, `<CR>`/`l`, `ca`, `sa`, no-op edit keys, sticky header rows and height.
+- Tree: sorting, flattening, `j`/`k` preview, `<leader>j`/`<leader>k`, `h`, `<CR>`/`l`, `ca`, `sa`, no-op edit keys, sticky header rows and height, sticky header closed with the side menu.
 - Copy modal: grid movement with hjkl and arrows, `<CR>`/`o`, both registers set.
 - Marks: `mv`/`md`/`mc`/`ma` on files and folders, folder full/partial state, auto-clear when the diff changes, kept on touch without change.
 - Single view: virtual deleted lines, word ranges, edit → debounced re-diff, change navigation ends.
 - Multi view: scroll sync mapping, connector rows, read-only vs editable right pane.
+- Image connectors (`test_kitty.lua`, capture sink instead of a terminal): placeholder text and diacritics, temp-file / inline / tmux-wrapped commands, temp files removed, reply parsing, probe outcomes (OK before DA1, temp file refused, DA1 only), Bézier curve shape, raster fill / gradient / anti-aliasing / thin sides, connector image mode (re-send only on change, alternating ids, survives `:colorscheme`, falls back to cells, deletes images on close).
 - Conflicts: marker parsing (with and without base sections, broken markers), accept ours/theirs/both as one undo step, switching views keeps resolutions, `:w` from the three-pane view.
 - History: `--follow` across a rename, relative date wording, branch ordering, `(no branch)`, commit navigation.
 - Git hardening: every spawned argv contains `protocol.allow=never` and the other flags; nothing written outside the temp index.

@@ -30,6 +30,7 @@
 - The last header row has an underline separator.
 - If the cursor would end up under the header, the tree scrolls so the cursor row stays visible.
 - Updated on `WinScrolled` and `CursorMoved` of the tree window, in O(depth).
+- Closed together with the side menu (Ctrl+s, `:close`, or any other way the tree window goes away).
 
 ## Folder summary (main area, cursor on a folder)
 - Header: folder path from the repository root, number of changed files, total `+N −M`, and "R/N read".

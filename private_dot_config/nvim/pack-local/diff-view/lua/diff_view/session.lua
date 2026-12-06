@@ -884,6 +884,16 @@ local function side_buffer()
 	return rt.log_buf
 end
 
+-- The side window went away (toggled off or closed): drop what hangs off it,
+-- such as the tree's sticky-header float.
+local function side_closed()
+	state.side_open = false
+	if rt and rt.tv then
+		rt.tv:close_sticky()
+		rt.tv.win = nil
+	end
+end
+
 function M.toggle_side(focus_only_open)
 	if not rt then
 		return
@@ -894,7 +904,7 @@ function M.toggle_side(focus_only_open)
 			return
 		end
 		rt.layout:close_side()
-		state.side_open = false
+		side_closed()
 		return
 	end
 	local win = rt.layout:open_side(side_buffer(), true)
@@ -999,6 +1009,7 @@ local function show()
 	end
 	if state.side_open == false then
 		rt.layout:close_side()
+		side_closed()
 	else
 		api.nvim_set_current_win(side_win)
 	end
@@ -1038,7 +1049,7 @@ local function show()
 			local win = tonumber(ev.match)
 			if rt and win == rt.layout.side_win then
 				rt.layout.side_win = nil
-				state.side_open = false
+				side_closed()
 			end
 		end,
 	})
@@ -1242,7 +1253,10 @@ end
 
 --- Text for :DiffViewInfo.
 function M.describe()
-	local lines = { "diff-view backend: " .. require("diff_view.engine").backend() }
+	local lines = {
+		"diff-view backend: " .. require("diff_view.engine").backend(),
+		require("diff_view.kitty").describe(),
+	}
 	if not state then
 		lines[#lines + 1] = "No diff session"
 	else

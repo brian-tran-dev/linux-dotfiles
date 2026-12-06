@@ -18,7 +18,7 @@
 - Save with `:w` as usual.
 
 ## Multi-panel view (accept only)
-- Three read-only panes: ours (left), result (middle), theirs (right), with connector gutters between them.
+- Three read-only panes: ours (left), result (middle), theirs (right), with connector gutters between them (image ribbons filled with `DiffViewOurs` / `DiffViewTheirs` when the terminal supports them, see [multi-view.md](multi-view.md)).
 - Ours and theirs panes show the file with every block replaced by that side. The result pane shows resolved text, and for each unresolved block its base section if the markers have one, otherwise a one-line placeholder `⟨unresolved⟩`.
 - `<leader>ao` / `<leader>at` / `<leader>ab` with the cursor on a block in any of the three panes resolve it in the real buffer; all panes re-render.
 - No manual editing in this view; switch to `:dview single` to edit.

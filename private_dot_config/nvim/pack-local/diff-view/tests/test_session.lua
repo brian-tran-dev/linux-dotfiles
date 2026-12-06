@@ -144,6 +144,36 @@ H.test("real buffer keys fall through outside session windows", function()
 	api.nvim_set_current_tabpage(rt.layout.tab)
 end)
 
+H.test("sticky header closes with the side menu", function()
+	local session = require("diff_view.session")
+	-- the test tree is too shallow for a real header; open one the way update_sticky does
+	local function show_sticky()
+		local _, rt = state()
+		local buf = api.nvim_create_buf(false, true)
+		rt.tv.sticky_win = api.nvim_open_win(buf, false, {
+			relative = "win", win = rt.layout.side_win, row = 0, col = 0,
+			width = 10, height = 1, focusable = false, style = "minimal",
+		})
+		return rt.tv.sticky_win
+	end
+	local sticky = show_sticky()
+	H.check("sticky shown", sticky and api.nvim_win_is_valid(sticky))
+	session.toggle_side()
+	local st, rt = state()
+	H.check("<C-s> closed the side menu", not rt.layout:side_open() and st.side_open == false)
+	H.check("<C-s> closed the sticky header", not api.nvim_win_is_valid(sticky) and rt.tv.sticky_win == nil)
+	session.toggle_side()
+	H.check("side menu back", rt.layout:side_open())
+	sticky = show_sticky()
+	H.check("sticky shown again", sticky and api.nvim_win_is_valid(sticky))
+	api.nvim_win_close(rt.layout.side_win, true)
+	H.check(":close also closes the sticky header", not api.nvim_win_is_valid(sticky))
+	session.toggle_side()
+	H.check("side menu reopened", rt.layout:side_open())
+	api.nvim_set_current_win(rt.layout.side_win)
+	api.nvim_win_set_cursor(rt.layout.side_win, { 2, 0 })
+end)
+
 H.test(":diffToggle hides and restores with state and marks", function()
 	local _, rt = state()
 	marks.mark(repo, { rt.entry })
