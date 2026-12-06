@@ -33,6 +33,11 @@ return {
 		language_icons = true,
 	},
 	quote = { icon = "▋" },
+	table = {
+		-- Character md-render adds to pad table cells (display width 1, else "_").
+		-- Delimiter rows are padded with "-". Colours: MdRenderTablePad / MdRenderTableDelim.
+		pad_char = "_",
+	},
 	hr = { char = "─", width = 400 },
 	link = {
 		-- Both icons must have the same display width (table alignment counts it).

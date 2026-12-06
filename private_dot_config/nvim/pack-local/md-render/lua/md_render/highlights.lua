@@ -1,5 +1,6 @@
--- Highlight groups. All are `default`, linked to standard groups so any
--- colorscheme (sonokai included) works; heading backgrounds are blended.
+-- Highlight groups. All are `default`, mostly linked to standard groups so any
+-- colorscheme (sonokai included) works; heading backgrounds are blended; the
+-- characters added to tables have a fixed colour.
 local M = {}
 
 local links = {
@@ -12,12 +13,18 @@ local links = {
 	MdRenderUnchecked = "@markup.list.unchecked",
 	MdRenderChecked = "@markup.list.checked",
 	MdRenderTodo = "@markup.raw",
-	MdRenderTableDelim = "Delimiter",
 	MdRenderNote = "DiagnosticInfo",
 	MdRenderTip = "DiagnosticOk",
 	MdRenderImportant = "DiagnosticHint",
 	MdRenderWarning = "DiagnosticWarn",
 	MdRenderCaution = "DiagnosticError",
+}
+
+-- Fixed colours (still `default`, so a colorscheme or nvim_set_hl can override them).
+local colors = {
+	-- characters md-render adds to tables: delimiter-row dashes and cell padding
+	MdRenderTableDelim = { fg = "#cf9d1c" },
+	MdRenderTablePad = { fg = "#cf9d1c" },
 }
 
 local function color(name, attr)
@@ -41,6 +48,9 @@ function M.setup()
 	local set = vim.api.nvim_set_hl
 	for name, target in pairs(links) do
 		set(0, name, { link = target, default = true })
+	end
+	for name, spec in pairs(colors) do
+		set(0, name, vim.tbl_extend("force", spec, { default = true }))
 	end
 	local bg = color("Normal", "bg") or 0x2d2a2e
 	for i = 1, 6 do

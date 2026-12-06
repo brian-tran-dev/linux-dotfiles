@@ -1,4 +1,5 @@
--- Run: XDG_CACHE_HOME=$(mktemp -d) nvim --clean --headless -l pack-local/pack-ui/tests/pack_ui_spec.lua
+-- Run: nvim --clean --headless -l pack-local/pack-ui/tests/pack_ui_spec.lua
+vim.env.XDG_CACHE_HOME = vim.fn.tempname() -- keep the real cache untouched
 local here = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
 local plugin_root = vim.fn.fnamemodify(here, ":h")
 local pack_local = vim.fn.fnamemodify(plugin_root, ":h")
@@ -51,7 +52,7 @@ local function commit(msg, tag)
 	return sh({ "git", "rev-parse", "HEAD" }, origin)
 end
 local c1 = commit("one", "v1.0.0")
-commit("two", "v1.1.0")
+local c2 = commit("two", "v1.1.0")
 commit("three", "v2.0.0")
 local c4 = commit("four")
 local alpha = base .. "/alpha"
@@ -148,6 +149,32 @@ check("beta 1 commit behind (v1.1.0 within 1.*)", text:find("beta.-↑ 1 new com
 check("last check shown", lines[1]:find("last check: just now", 1, true), lines[1])
 local cached = require("pack_ui.check").load()
 check("check result cached", cached and cached.plugins.alpha.behind == 3, cached)
+check("result records the revision it was computed for", cached and cached.plugins.alpha.rev == c1, cached)
+
+-- After an update or restore the stored count belongs to another revision: don't show it.
+local function row(name)
+	for _, l in ipairs(vim.api.nvim_buf_get_lines(st.buf, 0, -1, false)) do
+		if l:find(" ● " .. name .. " ", 1, true) or l:find(" ○ " .. name .. " ", 1, true) then
+			return l
+		end
+	end
+	return ""
+end
+fake[1].rev = c4 -- updated to the target the check found
+ui.actions.refresh()
+local r = row("alpha")
+check("updated to the target: up to date", r:find("up to date", 1, true) and not r:find("new commit"), r)
+fake[1].rev = c2 -- moved elsewhere (e.g. lockfile restore)
+ui.actions.refresh()
+r = row("alpha")
+check("other revision: needs re-check", r:find("needs re-check", 1, true) and not r:find("new commit"), r)
+fake[1].rev = c1
+ui.actions.refresh()
+check("same revision: count shown again", row("alpha"):find("↑ 3 new commits", 1, true), row("alpha"))
+-- A cache written before results stored their revision.
+require("pack_ui.check").save({ time = os.time(), plugins = { alpha = { behind = 3, target = c4 } } })
+ui.actions.refresh()
+check("old cache without revision: needs re-check", row("alpha"):find("needs re-check", 1, true), row("alpha"))
 
 -- Update one closes panel and calls vim.pack.update.
 cursor_to("alpha")
@@ -161,6 +188,5 @@ check("restore lockfile", updated and updated.names == nil and updated.opts.targ
 
 vim.fn.delete(base, "rf")
 vim.fn.delete(cfg, "rf")
-local _ = c4
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
 vim.cmd(failures == 0 and "qa!" or "cq!")

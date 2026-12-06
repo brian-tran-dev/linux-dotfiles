@@ -11,6 +11,7 @@
 
 ## Horizontal rules
 - `---`, `***`, `___` (3+ of the same character, spaces allowed, up to 3 leading spaces) are overlaid with a line of `─` (`MdRenderDash` → `LineNr`).
+- The line is `hr.width` characters long but never wider than the widest window showing the buffer; visible rows are re-rendered on `WinResized`.
 
 ## Front matter
 - A leading `---` … `---`/`...` (YAML) or `+++` … `+++` (TOML) block is left untouched.

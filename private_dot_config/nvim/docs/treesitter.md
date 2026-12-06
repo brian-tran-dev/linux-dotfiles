@@ -8,6 +8,7 @@
 - `:TSInstallCurrent` / `<leader>001` installs the parser for the current buffer.
 - `:TSUpdate` runs automatically after nvim-treesitter is installed or updated.
 - On startup, query folders whose symlink no longer resolves (e.g. after the plugin directory moved) are reinstalled in the background.
+- md-render overrides two markdown queries (copies of the installed ones): highlights without `conceal_lines`, and injections whose code blocks wait for their language to be prepared when idle. See [markdown-and-writing.md](markdown-and-writing.md).
 
 ## Textobjects (nvim-treesitter-textobjects `main`)
 - Select: `af`/`if` function, `ac`/`ic` class, `as` local scope (lookahead on).

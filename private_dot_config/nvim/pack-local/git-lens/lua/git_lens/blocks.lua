@@ -48,6 +48,7 @@ local BINDERS = {
 	expression_list = true,
 }
 
+--- True when `node` is a function/class/method block (the header candidates).
 ---@param node TSNode
 ---@param lang string
 local function is_block(node, lang)
@@ -71,12 +72,46 @@ local function is_block(node, lang)
 	return false
 end
 
---- Blocks whose first line is inside [top, bot] (0-based, inclusive).
+M.is_block = is_block
+
+--- Add blocks starting inside [top, bot] under `node` to `out`.
+--- Children are in document order, so their end rows never decrease: a binary
+--- search finds the first one reaching `top` and the scan stops after `bot`.
+--- Single-line nodes are skipped (they cannot contain a multi-line block).
+--- Visits blocks in the same pre-order as a full walk, so the result is identical.
+---@param node TSNode
+local function walk(node, top, bot, lang, out)
+	local n = node:child_count()
+	local lo, hi = 0, n
+	while lo < hi do
+		local mid = math.floor((lo + hi) / 2)
+		local _, _, er = node:child(mid):range()
+		if er < top then
+			lo = mid + 1
+		else
+			hi = mid
+		end
+	end
+	for i = lo, n - 1 do
+		local child = node:child(i) --[[@as TSNode]]
+		local sr, _, er = child:range()
+		if sr > bot then
+			break
+		end
+		if er > sr then
+			if sr >= top and out[sr] == nil and is_block(child, lang) then
+				out[sr] = er
+			end
+			walk(child, top, bot, lang, out)
+		end
+	end
+end
+
+--- Blocks whose first line is inside any of the ranges (0-based, inclusive).
 ---@param buf integer
----@param top integer
----@param bot integer
+---@param ranges integer[][] list of { top, bot }
 ---@return table<integer, integer> map start_row -> end_row (0-based)
-function M.find(buf, top, bot)
+function M.find_ranges(buf, ranges)
 	local out = {}
 	local parser = vim.treesitter.get_parser(buf, nil, { error = false })
 	if not parser then
@@ -88,20 +123,22 @@ function M.find(buf, top, bot)
 	if not tree then
 		return out
 	end
-
-	local function visit(node)
-		for child in node:iter_children() do
-			local sr, _, er, _ = child:range()
-			if er >= top and sr <= bot then
-				if er > sr and sr >= top and is_block(child, lang) and out[sr] == nil then
-					out[sr] = er
-				end
-				visit(child)
-			end
+	local root = tree:root()
+	for _, r in ipairs(ranges) do
+		if r[1] <= r[2] then
+			walk(root, r[1], r[2], lang, out)
 		end
 	end
-	visit(tree:root())
 	return out
+end
+
+--- Blocks whose first line is inside [top, bot] (0-based, inclusive).
+---@param buf integer
+---@param top integer
+---@param bot integer
+---@return table<integer, integer> map start_row -> end_row (0-based)
+function M.find(buf, top, bot)
+	return M.find_ranges(buf, { { top, bot } })
 end
 
 return M

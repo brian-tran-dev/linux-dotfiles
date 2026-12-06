@@ -1,6 +1,7 @@
 -- pack-ui: a dashboard for the built-in vim.pack plugin manager.
 local api = vim.api
 local check = require("pack_ui.check")
+local sanitize = require("pack_local.util").sanitize
 
 local M = {}
 
@@ -27,6 +28,7 @@ local ui = {
 	win = nil, ---@type integer?
 	items = {}, ---@type table<integer, PackUiItem> line (1-based) -> item
 	checking = false,
+	progress = nil, ---@type { [1]: integer, [2]: integer }? plugins checked / total while checking
 }
 
 local HELP = {
@@ -71,6 +73,43 @@ local function relative(t)
 		return ("%d h ago"):format(math.floor(d / 3600))
 	end
 	return ("%d days ago"):format(math.floor(d / 86400))
+end
+
+---@param s string
+---@param n integer max characters
+local function clip(s, n)
+	if vim.fn.strchars(s) <= n then
+		return s
+	end
+	return vim.fn.strcharpart(s, 0, n - 1) .. "…"
+end
+
+--- Status text + highlight of a vim.pack plugin row.
+---@param p table vim.pack.get() entry
+---@param info? PackUiCheckEntry last check result for it
+local function plugin_status(p, info)
+	local status, hl = "", "PackUiDim"
+	if not p.active then
+		status, hl = "inactive", "PackUiInactive"
+	end
+	if not info then
+		return status, hl
+	end
+	if info.rev ~= p.rev then
+		-- Computed for another revision (updated or restored since): its count is stale.
+		if info.target and p.rev == info.target then
+			return p.active and "up to date" or status, hl
+		end
+		return "needs re-check", "PackUiDim"
+	end
+	if info.error then
+		return "check failed: " .. clip(sanitize(tostring(info.error)), 60), "PackUiError"
+	elseif info.behind and info.behind > 0 then
+		return ("↑ %d new commit%s"):format(info.behind, info.behind == 1 and "" or "s"), "PackUiUpdate"
+	elseif info.behind == 0 and p.active then
+		return "up to date", "PackUiDim"
+	end
+	return status, hl
 end
 
 local function version_label(plug)
@@ -141,12 +180,30 @@ function M.build()
 
 	local title = " vim.pack"
 	local stats = ("  %d managed · %d active · %d local"):format(#packs, active, #locals)
-	local checked = ui.checking and "   checking for updates…"
-		or (last and ("   last check: " .. relative(last.time)) or "   never checked")
-	add(title .. stats .. checked, {
+	local checked, failed = "", ""
+	if ui.checking then
+		local progress = ui.progress and (" %d/%d"):format(ui.progress[1], ui.progress[2]) or ""
+		checked = "   checking for updates…" .. progress
+	elseif last then
+		checked = "   last check: " .. relative(last.time)
+		local n = 0
+		for _, it in ipairs(packs) do
+			local info = last.plugins[it.name]
+			if info and info.error and info.rev == it.plug.rev then
+				n = n + 1
+			end
+		end
+		failed = n > 0 and ("  · %d failed"):format(n) or ""
+	else
+		checked = "   never checked"
+	end
+	local c1 = #title + #stats
+	local c2 = c1 + #checked
+	add(title .. stats .. checked .. failed, {
 		{ 0, #title, "PackUiTitle" },
-		{ #title, #title + #stats, "PackUiDim" },
-		{ #title + #stats, #title + #stats + #checked, ui.checking and "PackUiUpdate" or "PackUiDim" },
+		{ #title, c1, "PackUiDim" },
+		{ c1, c2, ui.checking and "PackUiUpdate" or "PackUiDim" },
+		{ c2, c2 + #failed, "PackUiError" },
 	})
 
 	local help, spans = " ", {}
@@ -177,20 +234,7 @@ function M.build()
 		local ver = version_label(p)
 		ver = ver .. string.rep(" ", math.max(1, 18 - #ver))
 		local rev = (p.rev or ""):sub(1, 7)
-		local status, status_hl = "", "PackUiDim"
-		local info = last and last.plugins[it.name]
-		if not p.active then
-			status, status_hl = "inactive", "PackUiInactive"
-		end
-		if info then
-			if info.error then
-				status, status_hl = "check failed", "PackUiError"
-			elseif info.behind and info.behind > 0 then
-				status, status_hl = ("↑ %d new commit%s"):format(info.behind, info.behind == 1 and "" or "s"), "PackUiUpdate"
-			elseif info.behind == 0 and p.active then
-				status, status_hl = "up to date", "PackUiDim"
-			end
-		end
+		local status, status_hl = plugin_status(p, last and last.plugins[it.name])
 		local line = (" %s %s  %s %s  %s"):format(icon, name, ver, rev, status)
 		local c1 = 1 + #icon
 		local c2 = c1 + 1 + #name
@@ -329,12 +373,22 @@ function actions.check()
 			plugs[#plugs + 1] = it.plug
 		end
 	end
-	ui.checking = true
+	ui.checking, ui.progress = true, { 0, #plugs }
 	render()
-	check.run(plugs, function()
-		ui.checking = false
+	local function finished()
+		ui.checking, ui.progress = false, nil
+		render()
+	end
+	-- check.run always calls back (failures and timeouts become per-plugin errors); if it
+	-- cannot even start, don't leave the panel stuck in "checking".
+	local ok, err = pcall(check.run, plugs, finished, function(n, total)
+		ui.progress = { n, total }
 		render()
 	end)
+	if not ok then
+		finished()
+		vim.notify("pack-ui: update check failed: " .. tostring(err), vim.log.levels.ERROR)
+	end
 end
 
 function actions.restore()

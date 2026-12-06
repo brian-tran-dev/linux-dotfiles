@@ -2,7 +2,8 @@
 
 ## Behavior
 - A virtual line above the cursor line shows who last changed that line, when, and the commit summary.
-- Updates on every `CursorMoved` using an O(1) lookup in the cached blame (no git call).
+- Updates on `CursorMoved` using an O(1) lookup in the mapped blame (no git call).
+- The mark is moved with its extmark id (no namespace clear, so the cost does not grow with other extmarks in the buffer); horizontal moves on the same row of the same window do nothing.
 - Lines with unsaved or uncommitted changes show `You • Uncommitted changes`.
 - The text above the cursor moves down by one line while the cursor is on a line (accepted trade-off).
 
@@ -17,4 +18,4 @@
 
 ## Edge cases
 - No blame yet (still running, untracked file, outside a repo): nothing is shown.
-- Line numbers shift while typing; the blame is refreshed after the debounce (see [async-blame.md](async-blame.md)).
+- While a remap is pending after an edit the mark moves with the text and is not updated; it is re-rendered after the remap (see [async-blame.md](async-blame.md)).

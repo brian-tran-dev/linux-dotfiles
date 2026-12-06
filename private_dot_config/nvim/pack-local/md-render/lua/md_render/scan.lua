@@ -132,6 +132,9 @@ local function hr(line)
 end
 
 local function has_pipe(line)
+	if not line:find("|", 1, true) then
+		return false
+	end
 	for k = 1, #line do
 		if byte(line, k) == 124 and byte(line, k - 1) ~= 92 then
 			return true
@@ -139,6 +142,7 @@ local function has_pipe(line)
 	end
 	return false
 end
+M.has_pipe = has_pipe
 
 local function list_item(line)
 	local k = 1
@@ -204,6 +208,23 @@ local function callout(line, ind)
 	return M.CALLOUTS[name:lower()] or 1, k - 1
 end
 
+--- Front matter opener on the first line: returns "-" (YAML) or "+" (TOML), else nil.
+--- (Shared with the incremental re-scan in init.lua, which must know when an edit
+--- far below can still change the front matter.)
+function M.front_open(line)
+	if line:match("^%-%-%-%s*$") then
+		return "-"
+	elseif line:match("^%+%+%+%s*$") then
+		return "+"
+	end
+	return nil
+end
+
+--- Does `line` close front matter opened with `open` ("-" or "+")?
+function M.front_close(line, open)
+	return line:match(open == "-" and "^[%-%.][%-%.][%-%.]%s*$" or "^%+%+%+%s*$") ~= nil
+end
+
 ---@param lines string[]
 ---@return integer[] flat (kind, aux, c1, c2) per line
 function M.scan(lines)
@@ -216,10 +237,10 @@ function M.scan(lines)
 
 	local i = 1
 	-- front matter
-	if n > 0 and (lines[1]:match("^%-%-%-%s*$") or lines[1]:match("^%+%+%+%s*$")) then
-		local close = lines[1]:sub(1, 1) == "-" and "^[%-%.][%-%.][%-%.]%s*$" or "^%+%+%+%s*$"
+	local fopen = n > 0 and M.front_open(lines[1])
+	if fopen then
 		for j = 2, n do
-			if lines[j]:match(close) then
+			if M.front_close(lines[j], fopen) then
 				for k = 1, j do
 					put(k, K.FRONT)
 				end

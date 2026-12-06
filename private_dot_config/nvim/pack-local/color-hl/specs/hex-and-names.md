@@ -16,4 +16,4 @@
 ## Coloring
 - Background = the color; foreground = `Black` on bright colors and `White` on dark ones.
 - Brightness uses `(0.299 R + 0.587 G + 0.114 B) / 255 > 0.5` (colorizer's formula).
-- One highlight group per color: `ColorHl_<rrggbb>`, recreated after `:colorscheme`.
+- One highlight group per color: `ColorHl_<rrggbb>`, redefined after `:colorscheme`; at most 2048 groups, then the least-recently-used one is reused (see [rendering.md](rendering.md)).

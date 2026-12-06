@@ -1,6 +1,12 @@
 -- git-lens: blame as virtual lines above each function/class/method
 -- and above the cursor line.
+--
+-- Flow: a HEAD check (`git rev-parse`) on attach, BufEnter, FocusGained and
+-- BufWritePost; when HEAD or the path changed, the file is blamed at HEAD once
+-- (blame.load). Edits never run git: the HEAD blame is mapped onto the buffer
+-- text with an in-process diff (blame.remap), debounced.
 local api = vim.api
+local uv = vim.uv
 local blame = require("git_lens.blame")
 local blocks = require("git_lens.blocks")
 local format = require("git_lens.format")
@@ -16,7 +22,7 @@ local augroup = api.nvim_create_augroup("git_lens", { clear = true })
 local defaults = {
 	enabled = true,
 	max_lines = 20000, -- skip larger buffers
-	debounce_ms = 150, -- re-blame after edits
+	debounce_ms = 150, -- remap after edits, HEAD check after enter/focus/write
 	cache_threshold_ms = 50, -- persist blame results slower than this
 	margin = 1.0, -- extra screens rendered above/below the view
 }
@@ -25,14 +31,27 @@ local defaults = {
 M.config = vim.deepcopy(defaults)
 
 ---@class GitLensBufState
----@field blame? GitLensBlame
----@field seq integer
+---@field status? "ok"|"norepo"|"untracked" nil until the first HEAD check answers
+---@field recheck? boolean retry a norepo/untracked buffer on its next BufEnter
+---@field check_seq integer bumped by each HEAD check; older answers are ignored
+---@field base? GitLensBase blame of the file at HEAD
+---@field id? string "<root>\0<head>\0<path>" of `base`
+---@field loading? string id of the load in flight
+---@field load_seq integer bumped by each load; superseded output is never parsed
+---@field procs vim.SystemObj[] processes of the load in flight
+---@field blame? GitLensBlame `base` mapped onto the buffer at changedtick `tick`
+---@field tick? integer
+---@field remap_pending? boolean a remap is scheduled
 ---@field blocks table<integer, integer> start_row -> end_row (0-based)
 ---@field block_marks table<integer, integer> start_row -> extmark id
 ---@field block_sha table<integer, string> start_row -> sha of most recent commit
+---@field covered table<integer, integer[]> window -> { top, bot } rows already walked
 ---@field cur_row? integer 0-based row holding the current-line mark
----@field reblame fun()
----@field cancel fun()
+---@field cur_win? integer window the current-line mark was rendered for
+---@field cur_mark? integer extmark id of the current-line mark
+---@field remap fun() debounced remap
+---@field check fun() debounced HEAD check
+---@field close fun() closes both debounce timers
 
 ---@type table<integer, GitLensBufState>
 local state = {}
@@ -48,7 +67,7 @@ local function eligible(buf)
 	if api.nvim_buf_line_count(buf) > M.config.max_lines then
 		return false
 	end
-	local st = vim.uv.fs_stat(name)
+	local st = uv.fs_stat(name)
 	return st ~= nil and st.type == "file"
 end
 
@@ -89,7 +108,7 @@ end
 local function remove_block_mark(buf, st, row)
 	local id = st.block_marks[row]
 	if id then
-		pcall(api.nvim_buf_del_extmark, buf, ns_block, id)
+		api.nvim_buf_del_extmark(buf, ns_block, id)
 		st.block_marks[row] = nil
 	end
 end
@@ -99,25 +118,56 @@ local function place_block_mark(buf, st, row)
 	if not sha or row == st.cur_row then
 		return
 	end
-	st.block_marks[row] = place(buf, ns_block, row, vline(format.text(sha, st.blame.commits[sha]), "GitLensBlock"))
+	local text = format.text(sha, st.blame.commits[sha])
+	st.block_marks[row] = place(buf, ns_block, row, vline(text, "GitLensBlock"), st.block_marks[row])
 end
 
---- Render block headers for a window's visible range (plus margin).
+--- True when the mapped blame matches the buffer text. Otherwise rows are stale
+--- (the text changed since the last remap): nothing may be placed from them,
+--- and a remap is scheduled if none is.
+---@param st GitLensBufState
+local function ready(buf, st)
+	if not st.blame or not M.config.enabled then
+		return false
+	end
+	if api.nvim_buf_get_changedtick(buf) == st.tick then
+		return true
+	end
+	if not st.remap_pending then
+		st.remap_pending = true
+		st.remap()
+	end
+	return false
+end
+
+--- Render block headers for a window's visible range (plus margin). Only rows
+--- this window has not walked since the last full render are searched.
 local function render_blocks(buf, win)
 	local st = state[buf]
-	if not st or not st.blame or not M.config.enabled then
+	if not st or not ready(buf, st) then
 		return
 	end
-	local view = api.nvim_win_call(win, function()
-		return { vim.fn.line("w0") - 1, vim.fn.line("w$") - 1 }
-	end)
-	local top, bot = view[1], view[2]
+	local top, bot = vim.fn.line("w0", win) - 1, vim.fn.line("w$", win) - 1
 	local pad = math.floor((bot - top + 1) * M.config.margin)
 	top = math.max(0, top - pad)
 	bot = math.min(api.nvim_buf_line_count(buf) - 1, bot + pad)
-	local ok, found = pcall(blocks.find, buf, top, bot)
+	local cov = st.covered[win]
+	local ranges
+	if not cov then
+		ranges = { { top, bot } }
+	elseif top >= cov[1] and bot <= cov[2] then
+		return
+	else
+		ranges = { { top, math.min(bot, cov[1] - 1) }, { math.max(top, cov[2] + 1), bot } }
+	end
+	local ok, found = pcall(blocks.find_ranges, buf, ranges)
 	if not ok then
 		return
+	end
+	if cov and bot >= cov[1] - 1 and top <= cov[2] + 1 then
+		cov[1], cov[2] = math.min(cov[1], top), math.max(cov[2], bot)
+	else
+		st.covered[win] = { top, bot }
 	end
 	for sr, er in pairs(found) do
 		if st.blocks[sr] ~= er then
@@ -129,15 +179,19 @@ local function render_blocks(buf, win)
 	end
 end
 
---- Render the current-line mark for the window's cursor. O(1) apart from extmark calls.
+--- Render the current-line mark for the window's cursor. O(1) apart from extmark
+--- calls; nothing to do while the cursor stays on the same row of the same window.
 local function render_current(buf, win)
 	local st = state[buf]
-	if not st or not st.blame or not M.config.enabled then
+	if not st or not ready(buf, st) then
 		return
 	end
 	local row = api.nvim_win_get_cursor(win)[1] - 1
+	if row == st.cur_row and win == st.cur_win then
+		return
+	end
 	local prev = st.cur_row
-	st.cur_row = row
+	st.cur_row, st.cur_win = row, win
 	if prev and prev ~= row then
 		place_block_mark(buf, st, prev) -- restore a header hidden by the previous cursor line
 	end
@@ -145,7 +199,10 @@ local function render_current(buf, win)
 
 	local sha = st.blame.lines[row + 1]
 	if not sha then
-		api.nvim_buf_clear_namespace(buf, ns_cur, 0, -1)
+		if st.cur_mark then
+			api.nvim_buf_del_extmark(buf, ns_cur, st.cur_mark)
+			st.cur_mark = nil
+		end
 		return
 	end
 	local lines = {}
@@ -154,28 +211,34 @@ local function render_current(buf, win)
 		lines[#lines + 1] = { { format.text(bsha, st.blame.commits[bsha]), "GitLensBlock" } }
 	end
 	lines[#lines + 1] = { { format.text(sha, st.blame.commits[sha]), "GitLensCurrent" } }
-	api.nvim_buf_clear_namespace(buf, ns_cur, 0, -1)
-	place(buf, ns_cur, row, lines)
+	st.cur_mark = place(buf, ns_cur, row, lines, st.cur_mark)
 
 	-- Virtual lines above the window's top line are hidden unless topfill shows them.
-	api.nvim_win_call(win, function()
-		if vim.fn.line("w0") == row + 1 then
+	if vim.fn.line("w0", win) == row + 1 then
+		api.nvim_win_call(win, function()
 			local view = vim.fn.winsaveview()
 			if view.topfill < #lines then
 				vim.fn.winrestview({ topfill = #lines })
 			end
-		end
-	end)
+		end)
+	end
 end
 
-local function clear(buf)
+--- Remove the marks and forget what was rendered. `full` also clears marks the
+--- state does not know about (used when turning off or detaching).
+local function clear(buf, full)
+	local st = state[buf]
 	if api.nvim_buf_is_valid(buf) then
 		api.nvim_buf_clear_namespace(buf, ns_block, 0, -1)
-		api.nvim_buf_clear_namespace(buf, ns_cur, 0, -1)
+		if full or not st then
+			api.nvim_buf_clear_namespace(buf, ns_cur, 0, -1)
+		elseif st.cur_mark then
+			api.nvim_buf_del_extmark(buf, ns_cur, st.cur_mark) -- the only mark in ns_cur
+		end
 	end
-	local st = state[buf]
 	if st then
-		st.blocks, st.block_marks, st.block_sha, st.cur_row = {}, {}, {}, nil
+		st.blocks, st.block_marks, st.block_sha, st.covered = {}, {}, {}, {}
+		st.cur_row, st.cur_win, st.cur_mark = nil, nil, nil
 	end
 end
 
@@ -200,27 +263,106 @@ local function render_all(buf)
 	end
 end
 
-local function run_blame(buf)
+--- Map the HEAD blame onto the current buffer text and re-render. No git.
+local function remap(buf)
+	local st = state[buf]
+	if not st then
+		return
+	end
+	st.remap_pending = false
+	if not st.base or not M.config.enabled or not api.nvim_buf_is_valid(buf) then
+		return
+	end
+	local tick = api.nvim_buf_get_changedtick(buf)
+	if st.blame and st.tick == tick then
+		return
+	end
+	st.tick = tick
+	if api.nvim_buf_line_count(buf) > M.config.max_lines then
+		-- Grew too large to follow: drop the marks rather than leave them misplaced.
+		if st.blame then
+			st.blame = nil
+			clear(buf)
+		end
+		return
+	end
+	local bo = vim.bo[buf]
+	local lines = blame.remap(st.base, api.nvim_buf_get_lines(buf, 0, -1, false), {
+		dos = bo.fileformat == "dos",
+		bomb = bo.bomb,
+		eol = bo.eol,
+	})
+	st.blame = { lines = lines, commits = st.base.commits }
+	render_all(buf)
+end
+
+--- Stop the load in flight (if any).
+local function kill(st)
+	for _, p in ipairs(st.procs) do
+		pcall(p.kill, p, "sigterm")
+	end
+	st.procs, st.loading = {}, nil
+end
+
+--- Nothing to blame (not a repo, no commits, not in HEAD): show nothing.
+local function unblamed(buf, st, status)
+	kill(st)
+	st.status, st.base, st.id, st.blame, st.tick = status, nil, nil, nil, nil
+	clear(buf, true)
+end
+
+--- Blame the file at HEAD (or read it from the disk cache), then remap.
+local function load(buf, st, root, head, rel, id)
+	kill(st)
+	st.load_seq = st.load_seq + 1
+	local seq = st.load_seq
+	st.loading = id
+	st.procs = blame.load({
+		root = root,
+		head = head,
+		rel = rel,
+		cache_threshold_ms = M.config.cache_threshold_ms,
+		alive = function()
+			return state[buf] == st and st.load_seq == seq and api.nvim_buf_is_valid(buf)
+		end,
+	}, function(base)
+		st.procs, st.loading = {}, nil
+		if not base then
+			return unblamed(buf, st, "untracked")
+		end
+		st.base, st.id, st.status, st.tick = base, id, "ok", nil
+		remap(buf)
+	end)
+end
+
+--- Ask git for the repo root and HEAD; load a new blame only when HEAD or the
+--- file's repo path changed.
+local function check(buf)
 	local st = state[buf]
 	if not st or not M.config.enabled or not eligible(buf) then
 		return
 	end
-	st.seq = st.seq + 1
-	local seq = st.seq
-	local content = table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
-	blame.run({
-		file = api.nvim_buf_get_name(buf),
-		content = content,
-		cache_threshold_ms = M.config.cache_threshold_ms,
-	}, function(result)
-		if not state[buf] or state[buf].seq ~= seq or not api.nvim_buf_is_valid(buf) then
-			return -- stale or buffer gone
+	st.recheck = false
+	st.check_seq = st.check_seq + 1
+	local seq = st.check_seq
+	local name = api.nvim_buf_get_name(buf)
+	blame.head(vim.fs.dirname(name), function(root, head)
+		if state[buf] ~= st or st.check_seq ~= seq or not api.nvim_buf_is_valid(buf) then
+			return
 		end
-		st.blame = result
-		if result then
-			render_all(buf)
-		else
-			clear(buf)
+		if not root or not head then
+			return unblamed(buf, st, "norepo")
+		end
+		local rel = vim.fs.relpath(root, uv.fs_realpath(name) or name)
+		if not rel then
+			return unblamed(buf, st, "untracked")
+		end
+		local id = root .. "\0" .. head .. "\0" .. rel
+		if id == st.id then
+			kill(st) -- e.g. HEAD moved back while another revision was loading
+			st.status = "ok"
+		elseif id ~= st.loading then
+			load(buf, st, root, head, rel, id)
 		end
 	end)
 end
@@ -229,25 +371,38 @@ local function attach(buf)
 	if state[buf] or not eligible(buf) then
 		return
 	end
-	local st = { seq = 0, blocks = {}, block_marks = {}, block_sha = {} }
-	st.reblame, st.cancel = util.debounce(M.config.debounce_ms, function()
-		run_blame(buf)
+	local st = { check_seq = 0, load_seq = 0, procs = {}, blocks = {}, block_marks = {}, block_sha = {}, covered = {} }
+	local close_remap, close_check, _
+	st.remap, _, close_remap = util.debounce(M.config.debounce_ms, function()
+		remap(buf)
 	end)
+	st.check, _, close_check = util.debounce(M.config.debounce_ms, function()
+		check(buf)
+	end)
+	st.close = function()
+		close_remap()
+		close_check()
+	end
 	state[buf] = st
-	run_blame(buf)
+	check(buf)
 end
 
 local function detach(buf)
 	local st = state[buf]
 	if st then
-		st.cancel()
 		state[buf] = nil
+		st.close()
+		kill(st)
 	end
+end
+
+local function shown(buf)
+	return #vim.fn.win_findbuf(buf) > 0
 end
 
 local function create_autocmds()
 	api.nvim_clear_autocmds({ group = augroup })
-	api.nvim_create_autocmd({ "BufEnter", "BufWinEnter" }, {
+	api.nvim_create_autocmd("BufWinEnter", {
 		group = augroup,
 		callback = function(ev)
 			if M.config.enabled then
@@ -255,12 +410,80 @@ local function create_autocmds()
 			end
 		end,
 	})
-	api.nvim_create_autocmd({ "BufWritePost", "TextChanged", "TextChangedI" }, {
+	api.nvim_create_autocmd("BufEnter", {
+		group = augroup,
+		callback = function(ev)
+			if not M.config.enabled then
+				return
+			end
+			local st = state[ev.buf]
+			if not st then
+				return attach(ev.buf)
+			end
+			-- status nil: the first check or load is still running.
+			if st.status == "ok" or st.recheck then
+				st.check()
+			end
+			if st.blame then
+				local win = api.nvim_get_current_win()
+				if api.nvim_buf_get_changedtick(ev.buf) ~= st.tick then
+					remap(ev.buf)
+				else
+					render_blocks(ev.buf, win)
+					render_current(ev.buf, win)
+				end
+			end
+		end,
+	})
+	api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
 		group = augroup,
 		callback = function(ev)
 			local st = state[ev.buf]
-			if st and M.config.enabled then
-				st.reblame()
+			if st and st.base and M.config.enabled then
+				st.remap_pending = true
+				st.remap()
+			end
+		end,
+	})
+	api.nvim_create_autocmd({ "BufWritePost", "BufFilePost" }, {
+		group = augroup,
+		callback = function(ev)
+			if not M.config.enabled then
+				return
+			end
+			local st = state[ev.buf]
+			if not st then
+				if shown(ev.buf) then
+					attach(ev.buf) -- e.g. a new file now exists on disk
+				end
+				return
+			end
+			-- Retry even "not a repo"/"untracked": the write may follow `git init` or `git add`.
+			blame.forget(vim.fs.dirname(api.nvim_buf_get_name(ev.buf)))
+			st.recheck = true
+			st.check()
+			-- Writing bumps changedtick (it resets 'modified'): remap now so the
+			-- next cursor move does not wait for the debounce.
+			if st.blame and api.nvim_buf_get_changedtick(ev.buf) ~= st.tick then
+				remap(ev.buf)
+			end
+		end,
+	})
+	api.nvim_create_autocmd("FocusGained", {
+		group = augroup,
+		callback = function()
+			if not M.config.enabled then
+				return
+			end
+			blame.forget()
+			for _, st in pairs(state) do
+				st.recheck = true -- hidden buffers check on their next BufEnter
+			end
+			for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+				local st = state[api.nvim_win_get_buf(win)]
+				if st then
+					st.check()
+				end
 			end
 		end,
 	})
@@ -286,6 +509,15 @@ local function create_autocmds()
 			end
 		end,
 	})
+	api.nvim_create_autocmd("FileType", {
+		group = augroup,
+		callback = function(ev)
+			local st = state[ev.buf]
+			if st and st.blame then
+				render_all(ev.buf) -- block detection depends on the parser
+			end
+		end,
+	})
 	api.nvim_create_autocmd({ "BufWipeout", "BufDelete" }, {
 		group = augroup,
 		callback = function(ev)
@@ -299,6 +531,13 @@ local function set_highlights()
 	api.nvim_set_hl(0, "GitLensCurrent", { link = "Comment", default = true })
 end
 
+--- Attach buffers shown in a window; the others attach on BufEnter.
+local function attach_shown()
+	for _, win in ipairs(api.nvim_list_wins()) do
+		attach(api.nvim_win_get_buf(win))
+	end
+end
+
 ---@param opts? GitLensConfig
 function M.setup(opts)
 	M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
@@ -308,27 +547,19 @@ function M.setup(opts)
 	api.nvim_create_user_command("GitLensToggle", M.toggle, { desc = "Toggle git blame virtual lines", force = true })
 	api.nvim_create_autocmd("ColorScheme", { group = augroup, callback = set_highlights })
 	if M.config.enabled then
-		for _, buf in ipairs(api.nvim_list_bufs()) do
-			if api.nvim_buf_is_loaded(buf) then
-				attach(buf)
-			end
-		end
+		attach_shown()
 	end
 end
 
 function M.enable()
 	M.config.enabled = true
-	for _, buf in ipairs(api.nvim_list_bufs()) do
-		if api.nvim_buf_is_loaded(buf) then
-			attach(buf)
-		end
-	end
+	attach_shown()
 end
 
 function M.disable()
 	M.config.enabled = false
 	for buf in pairs(state) do
-		clear(buf)
+		clear(buf, true)
 		detach(buf)
 	end
 end
@@ -345,6 +576,9 @@ end
 function M._debug(buf)
 	local function collect(ns)
 		local out = {}
+		if not api.nvim_buf_is_valid(buf) then
+			return out
+		end
 		for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
 			local texts = {}
 			for _, vl in ipairs(m[4].virt_lines or {}) do
@@ -359,5 +593,8 @@ function M._debug(buf)
 	end
 	return { blocks = collect(ns_block), current = collect(ns_cur), state = state[buf] }
 end
+
+--- For tests and benchmarks: handlers normally driven by autocmds.
+M._internal = { render_blocks = render_blocks, render_current = render_current, remap = remap, check = check }
 
 return M

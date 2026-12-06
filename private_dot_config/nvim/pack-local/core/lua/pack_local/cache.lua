@@ -5,19 +5,33 @@ local uv = vim.uv
 local M = {}
 
 local DEFAULT_CAP = 20 * 1024 * 1024
+-- Re-scan the folder at least this often, so writes from other Neovim
+-- instances sharing the folder cannot push it far past the cap.
+local RESCAN_EVERY = 64
 
+local root_dir
 local function root()
-	return vim.fs.joinpath(vim.fn.stdpath("cache"), "pack-local")
+	root_dir = root_dir or vim.fs.joinpath(vim.fn.stdpath("cache"), "pack-local")
+	return root_dir
 end
+
+local dirs = {} ---@type table<string, string> folders known to exist
+-- Running size of each plugin's folder, so a write does not have to list it.
+local usage = {} ---@type table<string, { total: integer, writes: integer }>
 
 ---@param plugin string
 ---@return string
 function M.dir(plugin)
+	local dir = dirs[plugin]
+	if dir then
+		return dir
+	end
 	assert(plugin:match("^[%w_%-]+$"), "invalid plugin name")
-	local dir = vim.fs.joinpath(root(), plugin)
+	dir = vim.fs.joinpath(root(), plugin)
 	if not uv.fs_stat(dir) then
 		vim.fn.mkdir(dir, "p", tonumber("700", 8))
 	end
+	dirs[plugin] = dir
 	return dir
 end
 
@@ -51,6 +65,7 @@ function M.read(plugin, key)
 	return data
 end
 
+--- Scan the plugin's folder and trim it to `cap`, oldest entries first.
 ---@param plugin string
 function M.evict(plugin, cap)
 	cap = cap or DEFAULT_CAP
@@ -66,19 +81,19 @@ function M.evict(plugin, cap)
 			end
 		end
 	end
-	if total <= cap then
-		return
-	end
-	table.sort(entries, function(a, b)
-		return a.mtime < b.mtime
-	end)
-	for _, e in ipairs(entries) do
-		if total <= cap then
-			break
+	if total > cap then
+		table.sort(entries, function(a, b)
+			return a.mtime < b.mtime
+		end)
+		for _, e in ipairs(entries) do
+			if total <= cap then
+				break
+			end
+			uv.fs_unlink(e.path)
+			total = total - e.size
 		end
-		uv.fs_unlink(e.path)
-		total = total - e.size
 	end
+	usage[plugin] = { total = total, writes = 0 }
 end
 
 ---@param plugin string
@@ -86,16 +101,39 @@ end
 ---@param data string
 ---@param cap? integer bytes, default 20 MB
 function M.write(plugin, key, data, cap)
+	cap = cap or DEFAULT_CAP
 	local path = file_for(plugin, key)
 	local tmp = path .. ".tmp"
 	local fd = uv.fs_open(tmp, "w", tonumber("600", 8))
 	if not fd then
+		-- The folder may have been deleted behind our back: recreate it once.
+		dirs[plugin], usage[plugin] = nil, nil
+		path = file_for(plugin, key)
+		tmp = path .. ".tmp"
+		fd = uv.fs_open(tmp, "w", tonumber("600", 8))
+		if not fd then
+			return false
+		end
+	end
+	local ok = uv.fs_write(fd, data, 0)
+	uv.fs_close(fd)
+	if not ok then
+		uv.fs_unlink(tmp)
 		return false
 	end
-	uv.fs_write(fd, data, 0)
-	uv.fs_close(fd)
+	local old = uv.fs_stat(path)
 	uv.fs_rename(tmp, path)
-	M.evict(plugin, cap)
+
+	local u = usage[plugin]
+	if not u then
+		M.evict(plugin, cap) -- first write this session: measure the folder
+		return true
+	end
+	u.total = u.total - (old and old.size or 0) + #data
+	u.writes = u.writes + 1
+	if u.total > cap or u.writes >= RESCAN_EVERY then
+		M.evict(plugin, cap)
+	end
 	return true
 end
 
@@ -104,6 +142,11 @@ function M.clear(plugin)
 	local target = plugin and vim.fs.joinpath(root(), plugin) or root()
 	if uv.fs_stat(target) then
 		vim.fn.delete(target, "rf")
+	end
+	if plugin then
+		dirs[plugin], usage[plugin] = nil, nil
+	else
+		dirs, usage = {}, {}
 	end
 end
 

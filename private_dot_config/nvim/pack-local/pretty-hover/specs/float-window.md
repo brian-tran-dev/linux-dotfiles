@@ -8,6 +8,7 @@
 
 ## Focus and closing
 - The float takes focus immediately (behavior from the fork).
+- It never opens for a stale answer (cursor moved, text changed, other window) or while a command line, prompt or operator is pending, so it cannot take focus unexpectedly; see [multi-server.md](multi-server.md).
 - `q`, `<Esc>` and `<C-c>` close it (normal mode, buffer-local, nowait).
 - Returning to the source window and moving the cursor, typing, or hiding the source buffer closes it.
 - Opening a new hover closes the previous one.

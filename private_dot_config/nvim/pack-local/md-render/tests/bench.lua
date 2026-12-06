@@ -42,17 +42,32 @@ local function walk(buf, with_md)
   return spent_moves, spent_pages
 end
 
+-- setup() first, as at startup: its markdown query tuning must exist before treesitter starts
+md.setup({})
+
 local function bench(name)
   backend.force(name)
   local buf = open()
-  md.setup({})
+  md.attach(buf)
   md.detach(buf)
   walk(buf, false) -- warm up Neovim's own treesitter/conceal work
   local t = hr(); md.attach(buf); local attach = ms(t)
   t = hr(); for _ = 1, 20 do md._rescan(buf) end; local relayout = ms(t) / 20
+  -- one-line edit in the middle: the debounced (incremental) update + render
+  local n = api.nvim_buf_line_count(buf)
+  local mid = math.floor(n / 2)
+  api.nvim_win_set_cursor(0, { mid + 1, 0 })
+  vim.cmd("normal! zz")
+  local edit = 0
+  collectgarbage("collect") -- don't bill the attach / full scans' garbage to the edits
+  for i = 1, 20 do
+    local line = api.nvim_buf_get_lines(buf, mid, mid + 1, false)[1]
+    api.nvim_buf_set_lines(buf, mid, mid + 1, false, { line .. (i % 2 == 0 and "x" or "") })
+    t = hr(); md._flush(buf); edit = edit + ms(t)
+  end
   local m, p = walk(buf, true)
-  print(("%-4s attach %.2f ms | re-scan+render %.2f ms | 200 moves %.2f ms (%.3f ms/move) | 30 page-downs %.2f ms (%.2f ms/page)"):format(
-    name, attach, relayout, m, m / 200, p, p / 30))
+  print(("%-4s attach %.2f ms | full re-scan+render %.2f ms | edit update %.3f ms | 200 moves %.2f ms (%.3f ms/move) | 30 page-downs %.2f ms (%.2f ms/page)"):format(
+    name, attach, relayout, edit / 20, m, m / 200, p, p / 30))
   md.detach(buf)
 end
 print(("file: %s (%d lines)"):format(file, #vim.fn.readfile(file)))

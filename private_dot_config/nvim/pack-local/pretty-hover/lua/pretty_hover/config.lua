@@ -32,6 +32,10 @@ M.defaults = {
 
 	-- Ask every attached client that supports hover and merge the answers.
 	multi_server = true,
+	-- Show the hover this many ms after the first non-empty reply, even if other
+	-- servers have not answered yet (their requests are cancelled, late replies are
+	-- ignored). `false` = always wait for every server.
+	deadline_ms = 300,
 	border = "rounded",
 	wrap = true,
 	max_width = nil, -- nil = width of the current window

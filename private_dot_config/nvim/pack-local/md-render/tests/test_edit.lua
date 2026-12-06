@@ -38,13 +38,14 @@ check(has_overlay(0), "heading rendered after cursor leaves")
 check(pads(6) == "", "task line under cursor has no icons: " .. pads(6))
 
 -- widen a cell; after the debounce the other rows are padded to match
+-- (the change reaches md-render through nvim_buf_attach's on_lines, no autocmd needed)
 api.nvim_buf_set_lines(buf, 4, 5, false, { "| 1 | a much longer cell |" })
--- (TextChanged only fires from the main loop; scripts trigger it explicitly)
-api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-vim.wait(1000, function() return st.tick == api.nvim_buf_get_changedtick(buf) end, 10)
-check(st.tick == api.nvim_buf_get_changedtick(buf), "rescanned after debounce")
--- " a much longer cell " is 20 cells wide, " b " is 3 -> 17 cells of padding before the pipe
-check(pads(2) == "8:" .. string.rep(" ", 17), "header padded to new width: " .. pads(2))
+check(st.dirty ~= nil, "edit marks the scan dirty")
+vim.wait(1000, function() return st.dirty == nil end, 10)
+check(st.dirty == nil, "rescanned after debounce")
+check(st.stats.incremental == 1 and st.stats.full == 1, "one incremental update: " .. vim.inspect(st.stats))
+-- " a much longer cell " is 20 cells wide, " b " is 3 -> 17 cells of padding, right after "b"
+check(pads(2) == "7:" .. string.rep("_", 17), "header padded to new width: " .. pads(2))
 check(pads(3) == "8:" .. string.rep("-", 17), "delimiter padded with dashes: " .. pads(3))
 
 -- 'concealcursor' = "c" (vim-pencil sets this): normal mode is not concealed,

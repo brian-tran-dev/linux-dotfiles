@@ -14,6 +14,10 @@ if vim.g.neovide then
 	vim.keymap.set({ "n", "v" }, "<C-->", ":lua vim.g.neovide_scale_factor = vim.g.neovide_scale_factor - 0.1<CR>")
 	vim.keymap.set({ "n", "v" }, "<C-0>", ":lua vim.g.neovide_scale_factor = 1<CR>")
 
+	-- Same font as kitty (font_family JetBrains Mono NL). Without this Neovide
+	-- falls back to "Source Code Pro", which is not installed, and errors.
+	vim.o.guifont = "JetBrainsMonoNL Nerd Font Mono:h13"
+
 	vim.g.neovide_fullscreen = true
 	vim.g.neovide_input_ime = true
 end

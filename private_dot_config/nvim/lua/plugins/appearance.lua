@@ -62,7 +62,8 @@ end
 require("lualine").setup({
 	options = {
 		refresh = {
-			statusline = 50,
+			-- lualine's default; macro-slots asks for an immediate refresh when its state changes.
+			statusline = 1000,
 		},
 	},
 	sections = {

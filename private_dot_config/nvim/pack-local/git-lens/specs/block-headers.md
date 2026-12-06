@@ -15,6 +15,8 @@
 
 ## Rendering
 - Only blocks starting inside the visible window range (plus one screen above and below) are rendered.
-- Newly visible blocks are rendered on `WinScrolled`; already rendered headers are reused.
-- All headers are re-rendered after each blame refresh.
+- Newly visible blocks are rendered on `WinScrolled`; each window remembers the rows it already searched since the last full render, so a scroll searches only the newly exposed rows (about 0.02 ms per one-line scroll on a 20 000-line file, was 1 ms).
+- The search binary-searches each node's children by row (their end rows never decrease) and skips one-line nodes; the result is identical to walking every child.
+- All headers are re-rendered after each remap (edit pause) or new blame, and after a `FileType` change.
+- While a remap is pending after an edit, nothing is placed from the old row table: existing headers move with the text and are re-rendered after the remap (no duplicate or misplaced headers).
 - On the cursor line the header is merged into the current-line blame (see [current-line.md](current-line.md)).

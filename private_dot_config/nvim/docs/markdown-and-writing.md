@@ -4,7 +4,10 @@
 - Renders headings, checkboxes, bullets, code blocks, quotes/callouts, horizontal rules, link icons and aligned tables in all modes.
 - Checkbox states: `[ ]`/`[.]` unchecked, `[x]`/`[o]` checked, `[-]` due.
 - Table columns align using the visible width after hidden markup (`**`, backticks, link URLs), including CJK/emoji.
-- Only visible lines are rendered; table layout re-runs at most every 120 ms while typing; cursor moves do no layout work.
+- Characters md-render adds to tables are coloured `#cf9d1c` (groups `MdRenderTablePad` / `MdRenderTableDelim`): cell padding is `_` right after the text (`| a___ |`; before it for right-aligned columns, split for centred ones), delimiter rows get extra `-`. Option `table = { pad_char = "_" }`.
+- Code block fence lines stay visible: the opening line shows the language label, the closing line is an empty code-coloured line (Neovim's markdown query used to hide both lines; md-render installs a copy without `conceal_lines`, which also removes a typing slowdown in long files). This applies to every markdown buffer, LSP hover floats included.
+- Opening a file never waits for code-block highlighting: the first time a language appears in a session, its block is shown plain and gets its colours a moment later, once you stop typing for 100 ms.
+- Only visible lines are rendered; after an edit only the changed part of the file is re-scanned (at most every 120 ms while typing); cursor moves do no layout work. Saving or reloading the file keeps rendering in sync.
 - Rust core (`pack-local/md-render/lib/libmd_render_core.so`) with an identical pure-Lua fallback.
 - `<leader>.tm` / `:MdRenderToggle` toggle, `:MdRenderInfo` shows the active backend, `:MdRenderBuild` rebuilds the Rust library (temp build dir, removed afterwards).
 - Details: [../pack-local/md-render/specs/index.md](../pack-local/md-render/specs/index.md).

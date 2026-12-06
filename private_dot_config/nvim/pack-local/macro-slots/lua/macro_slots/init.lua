@@ -18,7 +18,8 @@ M.defaults = {
 		editMacro = "cq",
 		deleteAllMacros = "dq",
 		yankMacro = "yq",
-		addBreakPoint = "##",
+		-- Mapped only while recording or playing (see set_breakpoint_map).
+		addBreakPoint = "<F9>",
 	},
 	clear = false, -- clear all slots on setup
 	logLevel = vim.log.levels.INFO,
@@ -42,7 +43,11 @@ local slots = {}
 local slot_index = 1
 local break_counter = 0
 local first_run = true
-local breakpoint_key = "##"
+local breakpoint_key = "<F9>" -- keytrans() form of mapping.addBreakPoint
+local recording_active = false -- between RecordingEnter and RecordingLeave
+local play_depth = 0 -- playbacks started by this plugin that are still running
+-- The breakpoint mapping while it exists; `saved` is a global mapping it replaced.
+local bp_map = { active = false, key = nil, saved = nil }
 
 --------------------------------------------------------------------------------
 -- helpers
@@ -91,6 +96,119 @@ end
 
 local function current_reg()
 	return slots[slot_index]
+end
+
+--- lualine keeps the last rendered status line until its next timer tick (1 s), so ask it to
+--- redraw now. No-op without lualine; plain 'statusline' expressions are redrawn by Neovim.
+local function refresh_statusline()
+	local lualine = package.loaded["lualine"]
+	if type(lualine) == "table" and type(lualine.refresh) == "function" then
+		pcall(lualine.refresh, { place = { "statusline" }, force = true })
+	end
+end
+
+--- The breakpoint key is mapped only while recording or playing: during a recording it marks a
+--- breakpoint, during playback it must be a no-op (an unmapped key would beep and abort the macro).
+--- Outside macros the key is left alone. A global mapping it replaced is restored afterwards.
+---@param on boolean
+local function set_breakpoint_map(on)
+	if on == bp_map.active then
+		return
+	end
+	if on then
+		local existing = fn.maparg(breakpoint_key, "n", false, true)
+		bp_map.saved = (existing.lhs and existing.buffer == 0) and existing or nil
+		bp_map.key = breakpoint_key
+		bp_map.active = true
+		local icon = config.useNerdfontIcons and ICON_MAP or ""
+		vim.keymap.set("n", breakpoint_key, M.add_breakpoint, { desc = icon .. "Insert Macro Breakpoint." })
+	else
+		bp_map.active = false
+		pcall(vim.keymap.del, "n", bp_map.key)
+		if bp_map.saved then
+			pcall(fn.mapset, bp_map.saved)
+		end
+		bp_map.key, bp_map.saved = nil, nil
+	end
+end
+
+local function sync_breakpoint_map()
+	set_breakpoint_map(recording_active or play_depth > 0)
+end
+
+--- Run `:normal! {keys}` with the breakpoint key mapped, and unmap it afterwards even when the
+--- macro errors or is interrupted. Errors are re-raised.
+---@param keys string
+local function execute(keys)
+	play_depth = play_depth + 1
+	local ok, err = pcall(function()
+		sync_breakpoint_map()
+		normal(keys)
+	end)
+	play_depth = play_depth - 1
+	pcall(sync_breakpoint_map)
+	if not ok then
+		error(err, 0)
+	end
+end
+
+--- 'eventignore' value that also ignores `events`, keeping the user's own entries.
+---@param current string
+---@param events string[]
+---@return string
+local function ignore_events(current, events)
+	local wanted = {}
+	for _, ev in ipairs(events) do
+		wanted[ev:lower()] = true
+	end
+	local out, have = {}, {}
+	for _, item in ipairs(vim.split(current, ",", { trimempty = true })) do
+		local lower = item:lower()
+		-- Drop "-Event" exclusions (used with "all") for the events that must be ignored.
+		if not (lower:sub(1, 1) == "-" and wanted[lower:sub(2)]) then
+			out[#out + 1] = item
+			have[lower] = true
+		end
+	end
+	if not have.all then
+		for _, ev in ipairs(events) do
+			if not have[ev:lower()] then
+				out[#out + 1] = ev
+				have[ev:lower()] = true
+			end
+		end
+	end
+	return table.concat(out, ",")
+end
+
+--- Play with the performance options set. They are set here, right before the run, and every
+--- option is restored to its exact previous value afterwards, also when the macro errors.
+---@param keys string
+local function execute_with_performance_opts(keys)
+	local perf = config.performanceOpts
+	local saved = { eventignore = vim.o.eventignore }
+	if perf.lazyredraw then
+		saved.lazyredraw = vim.o.lazyredraw
+	end
+	if perf.noSystemClipboard then
+		saved.clipboard = vim.o.clipboard
+	end
+	local ok, err = pcall(function()
+		vim.o.eventignore = ignore_events(saved.eventignore, perf.autocmdEventsIgnore or {})
+		if perf.lazyredraw then
+			vim.o.lazyredraw = true
+		end
+		if perf.noSystemClipboard then
+			vim.o.clipboard = ""
+		end
+		execute(keys)
+	end)
+	for name, value in pairs(saved) do
+		pcall(api.nvim_set_option_value, name, value, {})
+	end
+	if not ok then
+		notify(tostring(err), "essential", vim.log.levels.ERROR)
+	end
 end
 
 --------------------------------------------------------------------------------
@@ -155,60 +273,49 @@ function M.play()
 
 	local count_given = vim.v.count ~= 0
 	local count = vim.v.count1
+	-- keytrans() renders the breakpoint as e.g. "<F9>"; typed text can't produce that ("<" becomes "<lt>").
 	local translated = fn.keytrans(macro)
-	local has_breakpoints = translated:find(vim.pesc(breakpoint_key)) ~= nil
+	local has_breakpoints = translated:find(breakpoint_key, 1, true) ~= nil
 	local perf = config.performanceOpts
 
 	if has_breakpoints and not count_given then
 		-- Play up to the next breakpoint.
 		break_counter = break_counter + 1
-		local parts = {}
-		for _, part in ipairs(vim.split(translated, breakpoint_key, { plain = true })) do
-			parts[#parts + 1] = api.nvim_replace_termcodes(part, true, true, true)
+		local step = break_counter
+		local parts = vim.split(translated, breakpoint_key, { plain = true })
+		local part = api.nvim_replace_termcodes(parts[step] or "", true, true, true)
+		local ok, err = true, nil
+		if part ~= "" then
+			set_macro(reg, part)
+			ok, err = pcall(execute, "@" .. reg)
+			set_macro(reg, macro) -- always put the full macro back
 		end
-		set_macro(reg, parts[break_counter] or "")
-		normal("@" .. reg)
-		set_macro(reg, macro)
-		if break_counter < #parts then
-			notify("Reached Breakpoint #" .. break_counter, "essential")
-		else
-			notify("Reached end of macro", "essential")
+		local last = step >= #parts
+		if last then
 			break_counter = 0
 		end
+		if not ok then
+			error(err, 0)
+		end
+		notify(last and "Reached end of macro" or ("Reached Breakpoint #" .. step), "essential")
 	elseif count >= perf.countThreshold then
+		local keys = count .. "@" .. reg
+		if config.lessNotifications then
+			-- The notice below is hidden, so there is nothing to wait for.
+			execute_with_performance_opts(keys)
+			return
+		end
 		local msg = "Running macro with performance optimizations…"
 		if perf.lazyredraw then
 			msg = msg .. "\nnvim might appear to freeze due to lazy redrawing. \nThis is to be expected and not a bug."
 		end
 		notify(msg, "nonessential")
-
-		local original = { eventignore = vim.o.eventignore }
-		if perf.lazyredraw then
-			original.lazyredraw = vim.o.lazyredraw
-			vim.o.lazyredraw = true
-		end
-		if perf.noSystemClipboard then
-			original.clipboard = vim.o.clipboard
-			vim.o.clipboard = ""
-		end
-		vim.opt.eventignore = perf.autocmdEventsIgnore
-
 		-- Deferred so the notification can be displayed before the blocking run.
 		vim.defer_fn(function()
-			local ok, err = pcall(normal, count .. "@" .. reg)
-			if perf.lazyredraw then
-				vim.o.lazyredraw = original.lazyredraw
-			end
-			if perf.noSystemClipboard then
-				vim.o.clipboard = original.clipboard
-			end
-			vim.o.eventignore = original.eventignore
-			if not ok then
-				notify(tostring(err), "essential", vim.log.levels.ERROR)
-			end
+			execute_with_performance_opts(keys)
 		end, 500)
 	else
-		normal(count .. "@" .. reg)
+		execute(count .. "@" .. reg)
 	end
 end
 
@@ -220,6 +327,7 @@ function M.switch_slot()
 	local msg = " Now using macro slot [" .. reg .. "]"
 	msg = msg .. (content ~= "" and (".\n" .. content) or "\n(empty)")
 	notify(msg, "nonessential")
+	refresh_statusline()
 end
 
 function M.edit()
@@ -261,6 +369,7 @@ function M.yank()
 	notify("Copied Macro [" .. reg .. "]:\n" .. content, "nonessential")
 end
 
+--- Bound to the breakpoint key while recording or playing (no-op during playback).
 function M.add_breakpoint()
 	if is_recording() then
 		-- Nothing to do: the key itself is recorded and acts as the breakpoint marker.
@@ -308,6 +417,7 @@ end
 
 ---@param opts? table
 function M.setup(opts)
+	set_breakpoint_map(false) -- drop a mapping left by an earlier setup() (it may use another key)
 	config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
 	slot_index, break_counter, first_run = 1, 0, true
 
@@ -332,13 +442,41 @@ function M.setup(opts)
 	set("n", map.editMacro, M.edit, { desc = icon .. "Edit Macro" })
 	set("n", map.yankMacro, M.yank, { desc = icon .. "Yank Macro" })
 	set("n", map.deleteAllMacros, M.delete_all, { desc = icon .. "Delete All Macros" })
-	set("n", breakpoint_key, M.add_breakpoint, { desc = icon .. "Insert Macro Breakpoint." })
 	set("n", map.playMacro, M.play, { desc = icon .. "Play Macro" })
+
+	-- Recording state drives the breakpoint mapping and the status line refresh. The autocmds also
+	-- cover recordings started or stopped without the toggle key.
+	local group = api.nvim_create_augroup("macro_slots", { clear = true })
+	api.nvim_create_autocmd("RecordingEnter", {
+		group = group,
+		callback = function()
+			recording_active = true
+			sync_breakpoint_map()
+			vim.schedule(refresh_statusline)
+		end,
+	})
+	api.nvim_create_autocmd("RecordingLeave", {
+		group = group,
+		callback = function()
+			recording_active = false
+			sync_breakpoint_map()
+			-- reg_recording() is still set during RecordingLeave: refresh once it is cleared.
+			vim.schedule(refresh_statusline)
+		end,
+	})
+	recording_active, play_depth = is_recording(), 0
+	sync_breakpoint_map()
 end
 
 -- Exposed for tests.
 function M._state()
-	return { slots = slots, slot_index = slot_index, break_counter = break_counter }
+	return {
+		slots = slots,
+		slot_index = slot_index,
+		break_counter = break_counter,
+		breakpoint_key = breakpoint_key,
+		breakpoint_mapped = bp_map.active,
+	}
 end
 
 return M

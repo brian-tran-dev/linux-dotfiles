@@ -15,11 +15,14 @@
   - wide characters (CJK, emoji, ZWJ sequences, flags) measured per grapheme cluster exactly like Neovim (tables generated from Neovim itself);
   - link/image icons added by md-render count too.
 - Column width = widest cell in that column across the whole table (including rows off-screen).
-- Padding is inline virtual text (the file is never modified):
-  - left / default alignment: spaces before the closing pipe;
-  - right (`--:`): spaces after the opening pipe;
-  - center (`:-:`): split between both sides;
-  - delimiter row: `-` characters inserted after the last dash of the cell.
+- Padding is inline virtual text (the file is never modified), in its own colour so it is clear which characters md-render added (typed characters keep their normal colours):
+  - cells: `table.pad_char` (default `_`) in `MdRenderTablePad` (`#cf9d1c`), placed against the cell text so the cell's own spaces stay around it:
+    - left / default alignment: right after the text (`| a___ |`);
+    - right (`--:`): right before the text (`| ___a |`);
+    - center (`:-:`): split between both sides (`| _a__ |`);
+    - blank cell: after its first space;
+  - delimiter row: `-` characters in `MdRenderTableDelim` (`#cf9d1c`), inserted after the last dash of the cell (`|--` + `----` + `|`).
+- Example: `| Name | Size |` / `|--|--|` / `| a | 1234 |` is shown as `| Name | Size |` / `|------|------|` / `| a___ | 1234 |`.
 - Rows with fewer cells are padded for the cells they have; extra cells form their own columns.
 
 ## Conceal modes
@@ -29,8 +32,13 @@
 - md-render sets `conceallevel=2` (window-local) on markdown windows and restores the previous value on disable.
 
 ## Updates
-- Layout is computed once per scan, when a table first becomes visible, and cached by the table's full text (plus conceal mode).
-- While typing, column widths update at most every `debounce_ms` (120 ms) after the last change.
+- A table's rows are found when one of them is first rendered after a scan, by walking the scan up to the header and down to the last body row.
+- Layout is computed once per scan, when a table first becomes visible, and cached by the table's full text (plus conceal mode and link icon width, up to 64 per buffer).
+- While typing, column widths update at most every `debounce_ms` (120 ms) after the last change; the re-scan covers the edited table (it always lies between two rows that end tables, see [performance.md](performance.md)).
+
+## Options
+- `table.pad_char` — padding character for cells; must be one display cell wide (no control characters), otherwise `_` is used.
+- Colours: `MdRenderTablePad`, `MdRenderTableDelim` (both `default`, so a colorscheme or `nvim_set_hl` can override them; re-applied on `ColorScheme`).
 
 ## Cursor line
 - The cursor row is shown raw (Neovim does not conceal the cursor line); its padding is computed from raw widths so the rest of the row stays as aligned as possible; link icons are hidden on it.

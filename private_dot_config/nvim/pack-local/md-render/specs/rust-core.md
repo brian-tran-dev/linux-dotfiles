@@ -18,6 +18,7 @@
 
 ## Lua fallback
 - `lua/md_render/{scan,tablecore,inline,width}.lua` implement the same algorithms line for line.
+- The incremental re-scan (`lua/md_render/incremental.lua`) only calls the backend's `scan` on slices, so it works the same with both.
 - Used automatically when `lib/` has no library or it fails to load; `:MdRenderInfo` shows which backend is active.
 
 ## Width tables
@@ -27,5 +28,8 @@
 - `tests/test_width.lua` — Lua width == `strdisplaywidth` on 20,000+ strings.
 - `tests/test_inline_oracle.lua` — concealed widths vs Neovim's real treesitter conceal.
 - `tests/test_equality.lua` — Rust == Lua for scan / table / links / width on real documents and 3,000 fuzz rounds.
-- `tests/test_render.lua`, `tests/test_edit.lua` — end-to-end extmarks, table alignment, anti-conceal, debounced re-layout.
+- `tests/test_render.lua`, `tests/test_edit.lua` — end-to-end extmarks, table alignment and fill characters (screen checked), anti-conceal, debounced re-layout.
+- `tests/test_incremental.lua` — incremental re-scan == full scan, and incremental rendering == fresh full render, on targeted cases and 2,500 random edit rounds per backend.
+- `tests/test_lifecycle.lua` — edits seen through `nvim_buf_attach`, `:w`, `:checktime`, `:e!`, undo, unload/reload, and no leaked states or timers.
+- `tests/test_ts.lua` — markdown query tuning on `$VIMRUNTIME` and installed nvim-treesitter queries, fence lines on screen, deferred code-block injections and idle preparation.
 - `tests/run_all.lua` runs them all; Rust unit tests: `CARGO_TARGET_DIR=$(mktemp -d) cargo test --offline` in `rust/`, then delete that directory.

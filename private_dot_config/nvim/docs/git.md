@@ -9,6 +9,8 @@
 - One line above the cursor line with that line's blame; hidden duplicate when the block header is the same commit.
 - Lines start at the first code column and do not scroll horizontally.
 - Unsaved edits show `You • Uncommitted changes`.
+- Blames the committed file once per HEAD commit (local git only: no prompts, no network, no locks); edits are mapped onto that blame inside Neovim, so typing never runs git.
+- HEAD is re-checked on `BufEnter`, `FocusGained` and save; files outside a repo or untracked run no git on edits.
 - `<leader>tb` / `:GitLensToggle` toggles it.
 - Details: [../pack-local/git-lens/specs/index.md](../pack-local/git-lens/specs/index.md).
 

@@ -20,7 +20,10 @@ local function mark(buf, row, col, opts)
 	pcall(api.nvim_buf_set_extmark, buf, ns, row, col, opts)
 end
 
-local icon_cache = {}
+-- Language label icons by fence info string. Info strings are buffer text (anything can
+-- appear), so the cache is bounded: reset when it holds ICON_CACHE_MAX entries.
+local ICON_CACHE_MAX = 256
+local icon_cache, icon_cache_size = {}, 0
 local function language_icon(lang)
 	if not cfg.code.language_icons or lang == "" then
 		return nil
@@ -28,6 +31,10 @@ local function language_icon(lang)
 	if icon_cache[lang] ~= nil then
 		return icon_cache[lang] or nil
 	end
+	if icon_cache_size >= ICON_CACHE_MAX then
+		icon_cache, icon_cache_size = {}, 0
+	end
+	icon_cache_size = icon_cache_size + 1
 	local icon, hl
 	local ok_mini, mini = pcall(require, "mini.icons")
 	if ok_mini and mini.get then
@@ -88,7 +95,17 @@ local function render_quote_bars(buf, row, line, c1, hl)
 	end
 end
 
+local function pad_mark(buf, row, col, count)
+	mark(buf, row, col, {
+		virt_text = { { string.rep(cfg.table.pad_char, count), "MdRenderTablePad" } },
+		virt_text_pos = "inline",
+	})
+end
+
 --- Render padding (and link icons) for one table row.
+--- Added characters are inline virtual text in their own colours: `-` on delimiter rows
+--- (MdRenderTableDelim), `table.pad_char` in cells (MdRenderTablePad), placed against
+--- the cell's text (ts/te) so the cell's own spaces stay around it: `| a___ |`.
 local function render_table_row(buf, row, layout, anti)
 	local cells = layout.rows[row - layout.s]
 	if not cells then
@@ -113,11 +130,15 @@ local function render_table_row(buf, row, layout, anti)
 					left = math.floor(pad / 2)
 					right = pad - left
 				end
-				if left > 0 then
-					mark(buf, row, c.cs, { virt_text = { { string.rep(" ", left) } }, virt_text_pos = "inline" })
-				end
-				if right > 0 then
-					mark(buf, row, c.ce, { virt_text = { { string.rep(" ", right) } }, virt_text_pos = "inline" })
+				if c.ts == c.te then
+					pad_mark(buf, row, c.ts, pad) -- blank cell: one run
+				else
+					if left > 0 then
+						pad_mark(buf, row, c.ts, left)
+					end
+					if right > 0 then
+						pad_mark(buf, row, c.te, right)
+					end
 				end
 			end
 		end
@@ -223,8 +244,14 @@ function M.line(buf, st, row, anti)
 		end
 		render_links(buf, row, line)
 	elseif kind == K.HR then
+		-- No wider than the widest window showing the buffer (re-rendered on WinResized).
+		local width = 0
+		for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+			width = math.max(width, api.nvim_win_get_width(win))
+		end
+		width = math.min(cfg.hr.width, width > 0 and width or cfg.hr.width)
 		mark(buf, row, c1, {
-			virt_text = { { string.rep(cfg.hr.char, cfg.hr.width), "MdRenderDash" } },
+			virt_text = { { string.rep(cfg.hr.char, width), "MdRenderDash" } },
 			virt_text_pos = "overlay",
 		})
 	end

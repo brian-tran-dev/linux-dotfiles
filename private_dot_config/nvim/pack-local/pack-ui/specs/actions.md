@@ -3,7 +3,7 @@
 ## Keys
 - `u` — update the plugin under the cursor: closes the panel and runs `vim.pack.update({ name })`, which opens vim.pack's confirmation buffer (`:write` to apply, `:quit` to cancel).
 - `U` — update all plugins the same way (`vim.pack.update()`).
-- `c` — check for updates (see [update-check.md](update-check.md)).
+- `c` — check for updates (see [update-check.md](update-check.md)); ignored while a check runs.
 - `L` — restore every plugin to the lockfile revision: `vim.pack.update(nil, { target = "lockfile" })`, reviewed in the confirmation buffer.
 - `d` — delete the plugin under the cursor from disk (`vim.pack.del`) after a yes/no prompt; refused for active plugins.
 - `X` — delete every inactive plugin after one prompt listing them.

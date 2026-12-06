@@ -26,6 +26,7 @@
 
 ## Dashboard
 - `<leader>pp` or `:PackUI` opens the pack-ui panel (update, check, restore lockfile, delete/clean, log, open repo, jump to loader).
+- Check (`c`) fetches at most 8 plugins at a time, never prompts for credentials (git or ssh) and gives up on a plugin after 60 s; failures show as `check failed: <reason>`, and a count from before an update shows `needs re-check`.
 - `<leader>lp` searches plugin loader files and pack-local plugins with the snacks picker.
 
 ## Common tasks

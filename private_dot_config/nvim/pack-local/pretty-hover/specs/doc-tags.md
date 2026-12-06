@@ -33,3 +33,6 @@
 
 ## Code blocks
 - Lines inside fenced code blocks are passed through untouched (indentation and spacing preserved).
+
+## Performance
+- Tag and reference detection runs only on lines that contain `@` or `\`; HTML/backslash unescaping only on lines that contain `\` or `<`. Output is identical, prose lines are much cheaper (78k words: about 2x faster).

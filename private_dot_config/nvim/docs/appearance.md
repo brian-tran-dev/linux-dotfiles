@@ -8,7 +8,7 @@
 ## Statusline (lualine)
 - a: first letter of mode; b: diagnostics; c: relative filename + aerial breadcrumb (first … last symbol).
 - y: macro recording status and slots (macro-slots), encoding, filetype; z: location, selection count.
-- Refreshes every 50 ms.
+- Refreshes every 1000 ms (lualine's default) and on lualine's events (cursor move, mode change, …); macro-slots asks for an immediate redraw when recording starts or stops and when the slot changes.
 
 ## Other UI
 - indent-blankline guides; aerial symbol outline (feeds the breadcrumb).

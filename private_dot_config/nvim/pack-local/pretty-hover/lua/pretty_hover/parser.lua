@@ -126,6 +126,9 @@ local function transform(line, ctx)
 	local state, cfg, out = ctx.state, ctx.cfg, ctx.out
 
 	line = preprocess(line, state)
+	-- Tags and references always contain `@` or `\`; most prose lines have neither,
+	-- so skip tag detection for them (same output, much faster on long docs).
+	local maybe_tag = line:find("[@\\]") ~= nil
 
 	-- Inside a fenced code block: pass through untouched.
 	if state.in_code then
@@ -134,7 +137,7 @@ local function transform(line, ctx)
 			out[#out + 1] = line
 			return
 		end
-		local name = M.tag_of(line:match("^%s*(%S+)"))
+		local name = maybe_tag and M.tag_of(line:match("^%s*(%S+)"))
 		local entry = name and ctx.tagmap[name]
 		if not (entry and entry.kind == "endcode") then
 			out[#out + 1] = line
@@ -152,7 +155,10 @@ local function transform(line, ctx)
 		words[#words + 1] = w
 	end
 	local el = words[1]
-	local name, rest = M.tag_of(el)
+	local name, rest
+	if maybe_tag then
+		name, rest = M.tag_of(el)
+	end
 	local entry = name and ctx.tagmap[name] or nil
 	local hl
 	local empty_after = false
@@ -225,8 +231,14 @@ local function transform(line, ctx)
 		end
 	end
 
-	words = apply_references(words, ctx.refs, cfg)
-	local text = unescape((#words > 0 and indent or "") .. table.concat(words, " "))
+	if maybe_tag then
+		words = apply_references(words, ctx.refs, cfg)
+	end
+	local text = (#words > 0 and indent or "") .. table.concat(words, " ")
+	-- Every unescape pattern needs a `\` or `<`.
+	if text:find("[\\<]") then
+		text = unescape(text)
+	end
 	out[#out + 1] = text
 	if hl then
 		ctx.hl[#ctx.hl + 1] = { line = #out - 1, col_end = hl.len, group = hl.group }
