@@ -14,7 +14,9 @@
 - The argument is anything git resolves to a commit (hash or short hash, branch, tag, `HEAD~3`); a branch means its tip commit, resolved once (the comparison stays on that commit if the branch moves later). The title and `:dinfo` name it by its short hash: `abc1234~1 → abc1234`.
 - Not a commit (or starting with `-`): "Not a commit: …" and the current comparison stays.
 - Without an argument: a picker of the commits reachable from `HEAD`, newest first, at most `commit_list_max` (default 5000; the title says so when the list was cut). Rows show short hash, date, branches and tags, subject and author; fuzzy matching covers all of them.
-  - snacks.nvim picker when installed: the preview shows the commit's header, full message and changed files (`git show --stat`), read when the row is first previewed and kept while the picker is open. Otherwise `vim.ui.select`.
+  - Opened again while `:dsingle` shows a commit, the list starts on that commit's row (centred), not on the first one.
+  - snacks.nvim picker when installed: the preview shows the commit's header, full message and changed files (`git show --stat`), read when the row is first previewed and kept while the picker is open. The start row is found by hash when the picker shows; if the rows are not matched yet (long lists), it is set as the target of the next render.
+  - Otherwise `vim.ui.select`, which cannot start on a row: the shown commit is marked `← shown`.
 - Completion offers the same revisions as `:dcmp`. Both sides are read-only.
 
 ## `:dcmp <a> <b>`

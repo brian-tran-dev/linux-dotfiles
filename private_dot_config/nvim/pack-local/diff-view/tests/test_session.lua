@@ -464,7 +464,10 @@ H.test(":dsingle: one commit against its parent, picker, bad revisions", functio
 	vim.ui.select = orig_select
 	H.check("newest first", #listed == #hashes and listed[1]:find(newest:sub(1, 7), 1, true) == 1, listed)
 	H.check("subject and author", listed[1]:find("second", 1, true) ~= nil and listed[1]:find("Bob", 1, true) ~= nil, listed[1])
+	H.check("the shown commit is marked", listed[#listed]:find("← shown", 1, true) ~= nil and not listed[1]:find("← shown", 1, true), listed)
 	H.check("picked commit shown", wait_single(newest))
+	vim.cmd("DSingle " .. first)
+	H.check("first commit shown again", wait_single(first))
 
 	-- snacks.nvim picker when installed (stubbed here)
 	local captured
@@ -477,6 +480,29 @@ H.test(":dsingle: one commit against its parent, picker, bad revisions", functio
 	end)
 	package.loaded.snacks = nil
 	H.check("snacks picker opened", captured ~= nil and #captured.items == #hashes)
+	-- reopened: the list starts on the commit shown now (the last row here)
+	local viewed, targeted
+	local fake = {
+		items = function()
+			return captured.items
+		end,
+		list = {
+			view = function(_, i)
+				viewed = i
+			end,
+			set_target = function(_, i)
+				targeted = i
+			end,
+		},
+	}
+	captured.on_show(fake)
+	H.check("opens on the shown commit's row", viewed == #hashes, viewed)
+	viewed = nil
+	fake.items = function()
+		return {}
+	end
+	captured.on_show(fake)
+	H.check("rows not matched yet: targeted for the next render", viewed == nil and targeted == #hashes, targeted)
 	local item = captured.items[#captured.items]
 	local fmt = captured.format(item)
 	H.check("row: hash, date, subject, author", fmt[1][1] == first:sub(1, 7) and fmt[1][2] == "DiffViewLogHash" and fmt[#fmt][1]:find("Alice", 1, true) ~= nil, fmt)
@@ -504,8 +530,23 @@ H.test(":dsingle: one commit against its parent, picker, bad revisions", functio
 	local closed = false
 	captured.confirm({ close = function()
 		closed = true
-	end }, item)
-	H.check("confirm closes and shows the commit", closed and wait_single(first))
+	end }, captured.items[1])
+	H.check("confirm closes and shows the commit", closed and wait_single(newest))
+	captured = nil
+	package.loaded.snacks = { picker = { pick = function(o)
+		captured = o
+	end } }
+	session.pick_commit()
+	H.wait(2000, function()
+		return captured ~= nil
+	end)
+	package.loaded.snacks = nil
+	viewed = nil
+	fake.items = function()
+		return captured.items
+	end
+	captured.on_show(fake)
+	H.check("reopened after picking: on that commit (the first row)", viewed == 1, viewed)
 	vim.cmd("DWork")
 	H.wait(3000, function()
 		return state().comparison.mode == "working"

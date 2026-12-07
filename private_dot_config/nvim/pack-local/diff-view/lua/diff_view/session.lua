@@ -1522,6 +1522,16 @@ function M.pick_commit()
 			end)
 		end
 		local title = ("Commits (newest first%s)"):format(#list >= max and (", latest " .. max) or "")
+		-- the commit :dsingle shows now: the list opens on its row
+		local c0 = state.comparison
+		local current = c0.mode == "single" and c0.b_rev or nil
+		local current_idx
+		for i, c in ipairs(list) do
+			if c.hash == current then
+				current_idx = i
+				break
+			end
+		end
 		local ok, snacks = pcall(require, "snacks")
 		if ok and type(snacks) == "table" and snacks.picker and snacks.picker.pick then
 			local items = {}
@@ -1536,6 +1546,23 @@ function M.pick_commit()
 			snacks.picker.pick({
 				title = title,
 				items = items,
+				on_show = function(picker)
+					if not current_idx then
+						return
+					end
+					-- by hash: the shown order is the list's while nothing is typed
+					for i, item in ipairs(picker:items()) do
+						if item.dv_commit and item.dv_commit.hash == current then
+							picker.list:view(i)
+							pcall(function()
+								snacks.picker.actions.list_scroll_center(picker)
+							end)
+							return
+						end
+					end
+					-- not matched yet (long list): land there on the next render
+					picker.list:set_target(current_idx)
+				end,
 				format = function(item)
 					local c = item.dv_commit
 					local ret = {
@@ -1596,7 +1623,9 @@ function M.pick_commit()
 			prompt = title,
 			format_item = function(c)
 				local refs = c.refs ~= "" and ("(" .. c.refs .. ") ") or ""
-				return ("%s %s %s%s  %s"):format(c.short, c.date, refs, c.subject, c.author)
+				-- vim.ui.select cannot start on a row: mark the shown commit instead
+				local mark = c.hash == current and "  ← shown" or ""
+				return ("%s %s %s%s  %s%s"):format(c.short, c.date, refs, c.subject, c.author, mark)
 			end,
 		}, function(c)
 			if c then
