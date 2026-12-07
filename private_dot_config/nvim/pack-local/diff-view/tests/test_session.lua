@@ -644,6 +644,64 @@ H.test(":dend forgets everything", function()
 	H.check("no session keys", #keys.buffers() == 0)
 end)
 
+H.test(":diffCommit now / work", function()
+	local msgs = {}
+	local orig = vim.notify
+	vim.notify = function(m)
+		msgs[#msgs + 1] = m
+	end
+	vim.cmd("DiffCommit later")
+	vim.notify = orig
+	H.check("other arguments: usage", msgs[1] == "Usage: :diffCommit [work|now]", msgs)
+	H.check("completes work and now", vim.deep_equal(vim.fn.getcompletion("DiffCommit ", "cmdline"), { "work", "now" }), vim.fn.getcompletion("DiffCommit ", "cmdline"))
+	vim.cmd("DiffCommit now")
+	H.check("session up", wait_view() and H.wait(3000, function()
+		local _, r = state()
+		return r and r.files ~= nil and #r.files > 0
+	end))
+	local st, rt = state()
+	H.check("comparison: HEAD against its parent", st.kind == "commit" and st.comparison.mode == "now" and st.comparison.b_rev ~= nil)
+	local head_files = vim.split(vim.trim(H.git(repo, { "show", "--name-only", "--format=", "HEAD" })), "\n")
+	H.check("HEAD's files", #rt.files == #head_files, { #rt.files, head_files })
+	H.check("title names it", H.wait(2000, function()
+		local t = rt.layout.titles and rt.layout.titles[rt.layout:panes()[1]]
+		return t ~= nil and t.title:find("HEAD~1 → HEAD", 1, true) ~= nil
+	end))
+	H.check(":dwork available", vim.fn.exists(":DWork") == 2)
+	vim.cmd("DiffCommit work")
+	H.check("work: the working changes", H.wait(3000, function()
+		local st2, r2 = state()
+		return st2.comparison.mode == "working" and r2 ~= nil and r2 ~= rt and r2.view_kind ~= nil
+	end))
+	vim.cmd("DEnd")
+end)
+
+H.test("a reply for an ended session is ignored by the next one", function()
+	local status = require("diff_view.status")
+	local orig_working = status.working
+	local stale
+	status.working = function(_, cb)
+		stale = cb -- held back: answered after the session has ended
+	end
+	vim.cmd("DiffCommit")
+	H.wait(3000, function()
+		return stale ~= nil
+	end)
+	status.working = orig_working
+	vim.cmd("DEnd")
+	vim.cmd("DiffCommit")
+	H.check("new session listed", H.wait(3000, function()
+		local _, r = state()
+		return r ~= nil and r.files ~= nil
+	end))
+	stale({ { path = "STALE.txt", status = " M", kind = "working", worktree = true } })
+	local _, r = state()
+	H.check("stale reply not applied", not vim.tbl_contains(vim.tbl_map(function(f)
+		return f.path
+	end, r.files), "STALE.txt"))
+	vim.cmd("DEnd")
+end)
+
 H.test("conflict session", function()
 	local crepo = H.new_repo()
 	H.write(crepo, "c.txt", "base\nline\n")

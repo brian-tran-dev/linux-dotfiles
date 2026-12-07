@@ -6,7 +6,7 @@
 - Tab completion works after the expansion (e.g. `:dcmp <Tab>`, `:dview <Tab>`).
 
 ## Global commands (always available)
-- `:diffCommit` → `:DiffCommit` — start a commit/changes session.
+- `:diffCommit [work|now]` → `:DiffCommit` — start a commit/changes session on the given comparison: `work` (the default, also with no argument) = the uncommitted changes, `now` = `HEAD` against its parent (what `:dnow` shows), loaded directly without the working changes first. Useful from the shell: `nvim -c 'DiffCommit now'` (`:dnow` itself cannot be passed with `-c`: it only exists once the session is up, which happens asynchronously). Completes `work` and `now`; any other argument shows the usage line.
 - `:diffConflict` → `:DiffConflict` — start a conflict session.
 - `:diffLog` → `:DiffLog` — start a history session for the current file.
 - `:diffToggle` → `:DiffToggle` — hide / restore the session, or "No diff session".

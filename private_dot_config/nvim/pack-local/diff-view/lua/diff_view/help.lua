@@ -97,7 +97,7 @@ end
 local function global_commands()
 	return {
 		{ ":diffToggle", "hide / restore this session", cmd = "DiffToggle" },
-		{ ":diffCommit", "review uncommitted changes", "starts a new session in place of this one", cmd = "DiffCommit" },
+		{ ":diffCommit [work|now]", "review changes", "work (default): uncommitted · now: HEAD against its parent", cmd = "DiffCommit" },
 		{ ":diffConflict", "resolve merge conflicts", cmd = "DiffConflict" },
 		{ ":diffLog", "history of the current file", cmd = "DiffLog" },
 		{ ":DiffViewInfo", "diff backend and connector renderer in use", cmd = "DiffViewInfo" },

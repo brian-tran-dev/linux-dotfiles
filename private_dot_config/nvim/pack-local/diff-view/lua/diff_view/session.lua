@@ -19,6 +19,15 @@ local rt = nil
 
 local KIND_TITLE = { commit = "Files", conflict = "Conflicts", log = "History" }
 
+-- Async replies are matched to their request by token. One counter for every
+-- session: a reply for an ended session can never carry a token the next session
+-- also handed out (per-session counters both started at 1).
+local seq = 0
+local function next_token()
+	seq = seq + 1
+	return seq
+end
+
 local function opts()
 	return config.options
 end
@@ -489,7 +498,7 @@ function M.open_entry(entry, cursor)
 	if not rt then
 		return
 	end
-	rt.token = (rt.token or 0) + 1
+	rt.token = next_token()
 	local tok = rt.token
 	rt.entry = entry
 	local max = opts().max_file_mb * 1024 * 1024
@@ -599,7 +608,7 @@ function M.open_conflict(entry, cursor)
 	if not rt then
 		return
 	end
-	rt.token = (rt.token or 0) + 1
+	rt.token = next_token()
 	rt.entry = entry
 	local conflict = require("diff_view.conflict")
 	local st = entry.status
@@ -683,7 +692,7 @@ local function select_node(idx, cursor)
 		rt.tv:set_previewed(idx)
 	end
 	if n.kind == "dir" then
-		rt.token = (rt.token or 0) + 1
+		rt.token = next_token()
 		rt.entry = nil
 		local width = rt.layout:panes()[1] and api.nvim_win_get_width(rt.layout:panes()[1]) or 80
 		local buf = require("diff_view.panes").summary(rt.tree, idx, rt.root, width)
@@ -707,7 +716,7 @@ local function open_node(idx)
 		return
 	end
 	rt.tv:goto_node(idx) -- opens its folders; moves the tree cursor when the menu is open
-	rt.focus_token = (rt.token or 0) + 1 -- the open below takes the next token
+	rt.focus_token = seq + 1 -- the open below takes the next token
 	select_node(idx)
 	if rt and rt.focus_token and rt.token < rt.focus_token then
 		rt.focus_token = nil
@@ -933,7 +942,7 @@ function M.refresh(initial)
 	if not rt or state.kind == "log" then
 		return
 	end
-	rt.list_token = (rt.list_token or 0) + 1
+	rt.list_token = next_token()
 	local tok = rt.list_token
 	if rt.tv and rt.tree then
 		state.expanded = rt.tree:expanded_state()
@@ -1348,7 +1357,9 @@ end
 ----------------------------------------------------------------------------------------
 
 --- Start a session of `kind` ("commit" | "conflict" | "log").
-function M.start(kind)
+---@param kind "commit"|"conflict"|"log"
+---@param o? { comparison?: table }  commit sessions: start on this comparison (e.g. { mode = "now" })
+function M.start(kind, o)
 	local dir, file = current_file_dir()
 	git.toplevel(dir, function(root)
 		if not root then
@@ -1357,7 +1368,7 @@ function M.start(kind)
 		local new_state = {
 			kind = kind,
 			root = root,
-			comparison = { mode = "working" },
+			comparison = (kind == "commit" and o and o.comparison) or { mode = "working" },
 			view_mode = config.options.default_view,
 			side_open = true,
 		}

@@ -22,9 +22,23 @@ function M.setup(opts)
 	require("diff_view.config").setup(opts)
 	require("diff_view.highlights").setup()
 	local cmd = api.nvim_create_user_command
-	cmd("DiffCommit", function()
-		session().start("commit")
-	end, { desc = "diff-view: review changes" })
+	-- :diffCommit [work|now]: the comparison to start on; work (the default) = the
+	-- uncommitted changes, now = HEAD against its parent (:dnow and :dwork only exist
+	-- once a session is up, which happens asynchronously)
+	cmd("DiffCommit", function(a)
+		if a.args == "" or a.args == "work" then
+			return session().start("commit")
+		elseif a.args == "now" then
+			return session().start("commit", { comparison = { mode = "now" } })
+		end
+		vim.notify("Usage: :diffCommit [work|now]", vim.log.levels.WARN, { title = "diff-view" })
+	end, {
+		nargs = "?",
+		complete = function()
+			return { "work", "now" }
+		end,
+		desc = "diff-view: review changes (work: uncommitted, the default; now: HEAD against its parent)",
+	})
 	cmd("DiffConflict", function()
 		session().start("conflict")
 	end, { desc = "diff-view: resolve conflicts" })

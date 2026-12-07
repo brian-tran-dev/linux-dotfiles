@@ -10,6 +10,7 @@ alias pn="pnpm"
 alias penv="poetry --no-cache"
 alias v="nvim"
 alias r="nvim -c 'setlocal nomodifiable'"
+alias rv="nvim -c 'DiffCommit now'" # review the last commit (HEAD vs its parent) in diff-view
 alias download="aria2c -x 16 -s 16 -k 1M"
 alias heat="watch -cd -n 0.5 sensors"
 alias tex-manager="tlmgr"

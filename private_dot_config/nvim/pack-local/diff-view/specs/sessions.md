@@ -1,7 +1,7 @@
 # Sessions
 
 ## Kinds of session
-- `:diffCommit` — review changes: by default everything not committed yet (staged, unstaged and untracked) against `HEAD`; see [comparisons.md](comparisons.md).
+- `:diffCommit` — review changes: by default everything not committed yet (staged, unstaged and untracked) against `HEAD`; see [comparisons.md](comparisons.md). `:diffCommit work` is the same as no argument; `:diffCommit now` starts on `HEAD` against its parent instead (the shell alias `rv` runs `nvim -c 'DiffCommit now'`).
 - `:diffConflict` — resolve merge/rebase/cherry-pick conflicts; see [conflicts.md](conflicts.md).
 - `:diffLog` — history of the current buffer's file; see [diff-log.md](diff-log.md).
 - Each session opens in its own new tab page; the tab you came from is remembered.

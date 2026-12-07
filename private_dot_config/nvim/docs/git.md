@@ -19,7 +19,7 @@
 - Two view modes: `single` (VSCode style, one pane, deleted lines shown in place) and `multiple` (JetBrains style, old | new side by side with connector bands and synced scrolling). Default `single`; switch with `:dview single|multiple`.
 - Connector bands are smooth anti-aliased curves (IntelliJ style) in terminals with Kitty graphics: Kitty, Ghostty, herdr inside them, tmux with `allow-passthrough on`. Elsewhere (Neovide, other terminals) they are drawn with block characters. `:DiffViewInfo` shows which one is used and why; option `connector_renderer = "auto" | "kitty" | "cells"`.
 - Global commands (type them in lowercase, they expand):
-  - `:diffCommit` — review everything not committed yet (staged, unstaged, untracked) against `HEAD`.
+  - `:diffCommit [work|now]` — `work` (the default): review everything not committed yet (staged, unstaged, untracked) against `HEAD`; `now`: the last commit (HEAD vs its parent). From the shell: `rv` (fish alias for `nvim -c 'DiffCommit now'`).
   - `:diffConflict` — resolve merge/rebase/cherry-pick conflicts.
   - `:diffLog` — history of the current file (follows renames), with the branches containing each commit.
   - `:diffToggle` — hide / restore the session (keeps state and read marks); "No diff session" when there is none.
