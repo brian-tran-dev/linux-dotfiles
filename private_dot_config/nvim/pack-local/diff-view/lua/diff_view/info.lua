@@ -461,16 +461,22 @@ local function two_commits(d, new, old, o)
 	end
 end
 
+-- :dnow (HEAD) and :dsingle (one commit): the commit against its first parent.
 local function build_now(ctx, width, cb)
 	local root = ctx.root
-	get_commit(root, "HEAD", function(new)
+	local c = ctx.comparison or {}
+	local rev, name = "HEAD", "HEAD"
+	if c.mode == "single" and c.b_rev then
+		rev, name = c.b_rev, c.label or c.b_rev:sub(1, 7)
+	end
+	get_commit(root, rev, function(new)
 		if not new then
 			return cb(nil, "No commits yet")
 		end
 		local parent = new.parents[1]
 		get_commit(root, parent, function(old)
 			local d = new_doc(width)
-			d.sections[1] = d:add(parent and "HEAD~1 → HEAD" or "HEAD (first commit)", "DiffViewInfoTitle")
+			d.sections[1] = d:add(parent and (name .. "~1 → " .. name) or (name .. " (first commit)"), "DiffViewInfoTitle")
 			local missing = parent and not old and "parent not available (shallow clone)" or nil
 			two_commits(d, new, old, { old_missing = missing })
 			d:commit_section(new)
@@ -1034,7 +1040,7 @@ function M.open(ctx, on_ready)
 		build_conflict(ctx, width, done)
 	else
 		local mode = ctx.comparison and ctx.comparison.mode or "working"
-		if mode == "now" then
+		if mode == "now" or mode == "single" then
 			build_now(ctx, width, done)
 		elseif mode == "cmp" then
 			build_cmp(ctx, width, done)

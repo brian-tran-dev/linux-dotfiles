@@ -11,6 +11,8 @@
 - `max_cost` (`4096`) — diff cost cap per range (see [diff-engine.md](diff-engine.md)).
 - `flatten_dirs` (`true`) — show single-child folder chains on one row.
 - `icons` (`true`) — file and folder icons from mini.icons.
+- `title_max_lines` (`3`) — rows a panel title may wrap onto in the title strip; longer titles lose their middle (see [layout.md](layout.md)).
+- `commit_list_max` (`5000`) — commits listed by `:dsingle` without an argument.
 - `connector_renderer` (`"auto"`) — connector gutters: `"auto"` draws anti-aliased image ribbons when the terminal supports Kitty graphics, else block characters; `"kitty"` / `"cells"` force one (see [multi-view.md](multi-view.md)).
 - `kitty_cell_px` (`nil`) — `{ w, h }` cell size in pixels for the image ribbons when the terminal does not report its size.
 
@@ -25,6 +27,8 @@
 - History list: `DiffViewLogHash`, `DiffViewLogAuthor`, `DiffViewLogDate`, `DiffViewLogBranch`.
 - Copy modal: `DiffViewModalSelected`.
 - Help modal (`<leader>/`): `DiffViewHelpTitle`, `DiffViewHelpGroup`, `DiffViewHelpHere`, `DiffViewHelpKey`, `DiffViewHelpHint`.
+- Panel titles: `DiffViewPanelNumber` (`[N]`); the title strip uses `WinBar` / `WinBarNC` and `WinSeparator` like winbars and window borders.
+- `:dsingle` picker rows reuse the history list groups.
 - Override any of them with `nvim_set_hl` after setup.
 
 ## Loader

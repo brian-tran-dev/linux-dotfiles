@@ -99,8 +99,8 @@ end
 
 --- A child Neovim (embedded, headless) with this plugin on its runtimepath, for
 --- behaviour that needs the real main loop: WinScrolled / CursorMoved firing on their
---- own, mouse wheel input. c.lua(code, ...) runs Lua there and returns its result;
---- c.input(keys) and c.wheel(dir, row, col) type into it; c.stop() ends it.
+--- own, mouse wheel and click input. c.lua(code, ...) runs Lua there and returns its result;
+--- c.input(keys), c.wheel(dir, row, col) and c.click(button, row, col) type into it; c.stop() ends it.
 function H.child()
 	local chan = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "--clean", "-n", "-i", "NONE" }, { rpc = true })
 	assert(chan > 0, "could not start a child nvim")
@@ -122,6 +122,12 @@ function H.child()
 	end
 	function c.wheel(dir, row, col)
 		vim.rpcrequest(chan, "nvim_input_mouse", "wheel", dir, "", 0, row, col)
+		settle()
+	end
+	--- Click `button` ("left" | "right") at screen `row`, `col` (0-based).
+	function c.click(button, row, col)
+		vim.rpcrequest(chan, "nvim_input_mouse", button, "press", "", 0, row, col)
+		vim.rpcrequest(chan, "nvim_input_mouse", button, "release", "", 0, row, col)
 		settle()
 	end
 	function c.stop()

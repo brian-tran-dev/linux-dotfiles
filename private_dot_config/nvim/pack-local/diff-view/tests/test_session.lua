@@ -398,6 +398,201 @@ H.test(":dnow / :dcmp / :dwork", function()
 	H.check("No changes pane", r2.view_kind == "pane")
 end)
 
+H.test(":dsingle: one commit against its parent, picker, bad revisions", function()
+	local hashes = vim.split(vim.trim(H.git(repo, { "log", "--format=%H" })), "\n")
+	local newest, first = hashes[1], hashes[#hashes]
+	local function wait_single(commit)
+		return H.wait(3000, function()
+			local st, r = state()
+			return st.comparison.mode == "single" and st.comparison.b_rev == commit and r.files ~= nil and r.tree ~= nil and #r.files > 0
+		end)
+	end
+	H.check(":dsingle exists with its abbreviation", vim.fn.exists(":DSingle") == 2 and vim.fn.maparg("dsingle", "c", true) ~= "")
+	vim.cmd("DSingle " .. first:sub(1, 9))
+	H.check("short hash resolved", wait_single(first))
+	local st, rt = state()
+	H.check("first commit: against the empty tree", st.comparison.a_rev == "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+	H.check("label is the short hash", st.comparison.label == first:sub(1, 7))
+	local paths = vim.tbl_map(function(f)
+		return f.path .. ":" .. f.status
+	end, rt.files)
+	table.sort(paths)
+	H.check("the commit's own files", vim.deep_equal(paths, { "README.md:A", "src/a.lua:A", "src/b.lua:A" }), paths)
+	H.check("title names the commit", H.wait(2000, function()
+		local pane = rt.layout:panes()[1]
+		local t = rt.layout.titles and rt.layout.titles[pane]
+		return t and t.title:find(first:sub(1, 7) .. "~1 → " .. first:sub(1, 7), 1, true) ~= nil
+	end))
+	-- :dinfo describes that commit
+	session.info()
+	local info = require("diff_view.info")
+	H.check(":dinfo opens", H.wait(3000, function()
+		return info.is_open()
+	end))
+	local ilines = api.nvim_buf_get_lines(info._state().buf, 0, -1, false)
+	H.check(":dinfo heading", ilines[1]:find(first:sub(1, 7) .. " (first commit)", 1, true) ~= nil, ilines[1])
+	info.close()
+
+	-- bad revisions: a message, the comparison stays
+	local msgs = {}
+	local orig_notify = vim.notify
+	vim.notify = function(m)
+		msgs[#msgs + 1] = m
+	end
+	vim.cmd("DSingle nope")
+	vim.cmd("DSingle --output=/tmp/x")
+	vim.cmd("DCmp --output=/tmp/x HEAD")
+	H.wait(2000, function()
+		return #msgs >= 3
+	end)
+	vim.notify = orig_notify
+	H.check("unknown revision", vim.tbl_contains(msgs, "Not a commit: nope"), msgs)
+	H.check("leading dash refused", vim.tbl_contains(msgs, "Not a commit: --output=/tmp/x") and vim.tbl_contains(msgs, "Not a revision: --output=/tmp/x"), msgs)
+	H.check("comparison unchanged", state().comparison.b_rev == first)
+
+	-- no argument: vim.ui.select when snacks.nvim is not installed
+	local orig_select = vim.ui.select
+	local listed
+	vim.ui.select = function(items, o, cb)
+		listed = vim.tbl_map(o.format_item, items)
+		cb(items[1])
+	end
+	vim.cmd("DSingle")
+	H.check("list shown", H.wait(2000, function()
+		return listed ~= nil
+	end))
+	vim.ui.select = orig_select
+	H.check("newest first", #listed == #hashes and listed[1]:find(newest:sub(1, 7), 1, true) == 1, listed)
+	H.check("subject and author", listed[1]:find("second", 1, true) ~= nil and listed[1]:find("Bob", 1, true) ~= nil, listed[1])
+	H.check("picked commit shown", wait_single(newest))
+
+	-- snacks.nvim picker when installed (stubbed here)
+	local captured
+	package.loaded.snacks = { picker = { pick = function(o)
+		captured = o
+	end } }
+	session.pick_commit()
+	H.wait(2000, function()
+		return captured ~= nil
+	end)
+	package.loaded.snacks = nil
+	H.check("snacks picker opened", captured ~= nil and #captured.items == #hashes)
+	local item = captured.items[#captured.items]
+	local fmt = captured.format(item)
+	H.check("row: hash, date, subject, author", fmt[1][1] == first:sub(1, 7) and fmt[1][2] == "DiffViewLogHash" and fmt[#fmt][1]:find("Alice", 1, true) ~= nil, fmt)
+	local shown_lines
+	local ctx = {
+		item = item,
+		preview = {
+			reset = function() end,
+			set_lines = function(_, l)
+				shown_lines = l
+			end,
+			highlight = function() end,
+			set_title = function() end,
+		},
+		picker = { current = function()
+			return item
+		end },
+	}
+	captured.preview(ctx)
+	H.check("preview: message and changed files", H.wait(3000, function()
+		local t = shown_lines and table.concat(shown_lines, "\n") or ""
+		return t:find("init", 1, true) ~= nil and t:find("src/a.lua", 1, true) ~= nil
+	end), shown_lines)
+	H.check("preview header", shown_lines[1] == "commit " .. first and shown_lines[2]:find("Alice", 1, true) ~= nil, shown_lines)
+	local closed = false
+	captured.confirm({ close = function()
+		closed = true
+	end }, item)
+	H.check("confirm closes and shows the commit", closed and wait_single(first))
+	vim.cmd("DWork")
+	H.wait(3000, function()
+		return state().comparison.mode == "working"
+	end)
+end)
+
+H.test("right-click in the tree from any panel (child Neovim)", function()
+	local crepo = H.new_repo()
+	H.write(crepo, "src/one.lua", "1\n")
+	H.write(crepo, "src/two.lua", "2\n")
+	H.write(crepo, "README.md", "r\n")
+	H.commit(crepo, "init", "Alice", 1700000000)
+	H.write(crepo, "src/one.lua", "1\nmore\n")
+	H.write(crepo, "src/two.lua", "2\nmore\n")
+	H.write(crepo, "README.md", "r\nmore\n")
+	local c = H.child()
+	c.lua(
+		[[
+		vim.o.columns, vim.o.lines = 120, 30
+		vim.o.mouse = "a"
+		vim.g.mapleader = " "
+		vim.o.hidden = true
+		require("diff_view").setup({ preview_debounce_ms = 10, refresh_debounce_ms = 20, icons = false })
+		vim.cmd.cd(...)
+		vim.cmd("DiffCommit")
+		_G.S = require("diff_view.session")
+		_G.rt = function() return select(2, _G.S._state()) end
+		-- screen position (0-based) of the tree row showing `name`
+		_G.pos = function(name)
+			local r = _G.rt()
+			local info = vim.fn.getwininfo(r.layout.side_win)[1]
+			for i, l in ipairs(vim.api.nvim_buf_get_lines(r.tv.buf, 0, -1, false)) do
+				if l:find(name, 1, true) then
+					local top = vim.fn.line("w0", r.layout.side_win)
+					return { info.winrow - 1 + info.winbar + i - top, info.wincol + 1 }
+				end
+			end
+		end
+		_G.node = function(path, kind)
+			local r = _G.rt()
+			return r.tree.nodes[r.tree:find(path, kind)]
+		end
+	]],
+		crepo
+	)
+	local function until_true(code)
+		for _ = 1, 60 do
+			if c.lua(code) then
+				return true
+			end
+			vim.wait(50)
+		end
+		return false
+	end
+	H.check("child session", until_true([[local r = _G.rt(); return r ~= nil and r.view ~= nil and r.entry ~= nil]]))
+	local src = c.lua([[return _G.pos("src")]])
+	c.click("right", src[1], src[2])
+	H.check("right-click in the tree collapses the folder", c.lua([[return _G.node("src", "dir").expanded]]) == false)
+	H.check("the cursor's file was inside: cursor on the folder", c.lua([[local r = _G.rt(); return r.tv:current() == r.tree:find("src", "dir")]]))
+	-- from the diff pane: the folder toggles, focus stays in the pane
+	c.lua([[vim.api.nvim_set_current_win(_G.rt().layout:panes()[1])]])
+	src = c.lua([[return _G.pos("src")]])
+	c.click("right", src[1], src[2])
+	H.check("from the pane: folder expands (a quick second click: <2-RightMouse>)", c.lua([[return _G.node("src", "dir").expanded]]) == true)
+	H.check("focus stays in the pane", c.lua([[return vim.api.nvim_get_current_win() == _G.rt().layout:panes()[1] ]]))
+	-- a file opens and gets the focus
+	local readme = c.lua([[return _G.pos("README.md")]])
+	c.click("right", readme[1], readme[2])
+	H.check("file opens", until_true([[local r = _G.rt(); return r.entry.path == "README.md" and r.view ~= nil and vim.tbl_contains(r.view:buffers(), vim.fn.bufnr(vim.fn.getcwd() .. "/README.md"))]]))
+	H.check("its pane is focused", until_true([[return vim.api.nvim_get_current_win() == _G.rt().layout:panes()[1] ]]))
+	-- anywhere else the right button keeps its normal behaviour; 'mousemodel' extend here
+	-- (the popup menu would wait for a choice): the click moves the cursor and selects
+	local p = c.lua([[
+		vim.o.mousemodel = "extend"
+		local w = _G.rt().layout:panes()[1]
+		vim.api.nvim_win_set_cursor(w, { 1, 0 })
+		local info = vim.fn.getwininfo(w)[1]
+		return { info.winrow - 1 + info.winbar + 1, info.wincol + info.textoff + 1 }
+	]])
+	c.click("right", p[1], p[2])
+	local after = c.lua([[return { vim.api.nvim_win_get_cursor(_G.rt().layout:panes()[1])[1], vim.api.nvim_get_mode().mode }]])
+	c.input("<Esc>")
+	H.check("in a pane: normal right-click", after[1] == 2 and after[2]:lower() == "v", after)
+	H.check("tree untouched", c.lua([[return _G.node("src", "dir").expanded]]) == true)
+	c.stop()
+end)
+
 H.test(":dend forgets everything", function()
 	vim.cmd("DEnd")
 	local st, rt = state()

@@ -1,8 +1,10 @@
 -- Session tab layout (specs/layout.md): side menu on the left, main area on the right
 -- in one of three shapes: single | multi (old, gutter, new) | conflict3 (ours, gutter,
--- result, gutter, theirs). Owns every non-floating session window and their winbars.
+-- result, gutter, theirs). Owns every session window, their winbars and the title
+-- strip that replaces the main area's winbars when a title needs more than one row.
 local api = vim.api
 local util = require("diff_view.util")
+local header = require("diff_view.header")
 
 local M = {}
 
@@ -30,15 +32,29 @@ function M.open(opts)
 	self.main = { win }
 	self.shape = "single"
 	self.group = api.nvim_create_augroup("diff_view_layout", { clear = true })
-	-- connector gutters are not focusable: bounce the cursor to a neighbour
+	-- connector gutters and the title strip are not focusable: bounce the cursor to a
+	-- neighbour
 	api.nvim_create_autocmd("WinEnter", {
 		group = self.group,
 		callback = function()
 			local cur = api.nvim_get_current_win()
+			local prev = vim.fn.win_getid(vim.fn.winnr("#"))
+			if self.header and cur == self.header.win then
+				local target = (prev ~= cur and self:owns(prev) and api.nvim_win_is_valid(prev)) and prev
+					or self:panes()[1]
+				vim.schedule(function()
+					if target and api.nvim_win_is_valid(target) then
+						api.nvim_set_current_win(target)
+					end
+				end)
+				return
+			end
+			if self:header_open() then
+				self:draw_header() -- the focused panel's title is highlighted
+			end
 			if not self.gutters[cur] then
 				return
 			end
-			local prev = vim.fn.win_getid(vim.fn.winnr("#"))
 			local order = self:main_windows()
 			for i, w in ipairs(order) do
 				if w == cur then
@@ -53,6 +69,23 @@ function M.open(opts)
 					end
 					return
 				end
+			end
+		end,
+	})
+	-- titles re-flow when panel widths change; drawn later if the tab was not current
+	api.nvim_create_autocmd("WinResized", {
+		group = self.group,
+		callback = function()
+			if self.titles and api.nvim_get_current_tabpage() == self.tab then
+				self:render_titles()
+			end
+		end,
+	})
+	api.nvim_create_autocmd("TabEnter", {
+		group = self.group,
+		callback = function()
+			if self.titles_dirty and api.nvim_get_current_tabpage() == self.tab then
+				self:render_titles()
 			end
 		end,
 	})
@@ -186,7 +219,7 @@ end
 
 --- Is `win` one of this session's windows (side or main area)?
 function L:owns(win)
-	if win == self.side_win then
+	if win == self.side_win or (self.header and win == self.header.win) then
 		return true
 	end
 	for _, w in ipairs(self.main) do
@@ -209,7 +242,9 @@ function L:set_main(shape)
 	local wins = self:main_windows()
 	local primary = wins[1]
 	if not primary then
-		-- every main window was closed: make one right of the side menu
+		-- every main window was closed: make one right of the side menu (the title
+		-- strip, left alone, would end up beside it)
+		self:close_header()
 		local anchor = (self.side_win and api.nvim_win_is_valid(self.side_win)) and self.side_win
 			or api.nvim_tabpage_get_win(self.tab)
 		primary = api.nvim_open_win(self.placeholder, false, { split = "right", win = anchor })
@@ -254,14 +289,223 @@ function L:set_main(shape)
 	return { primary, g1, result, g2, theirs }
 end
 
---- Set a panel winbar: "[N] title".
+local function set_winbar(win, value)
+	if api.nvim_win_is_valid(win) and vim.wo[win].winbar ~= value then
+		pcall(api.nvim_set_option_value, "winbar", value, { scope = "local", win = win })
+	end
+end
+
+-- "[N] title"; when too long, Neovim cuts the title's start, never the number.
+local function winbar_text(num, title)
+	return ("%%#DiffViewPanelNumber#[%d]%%* %%<%s"):format(num, (title:gsub("%%", "%%%%")))
+end
+
+--- Set the side menu's winbar: "[N] title".
 function L:winbar(win, num, title)
-	if not api.nvim_win_is_valid(win) then
+	set_winbar(win, winbar_text(num, util.sanitize(title or "")))
+end
+
+----------------------------------------------------------------------------------------
+-- Main-area panel titles: one winbar row each while every title fits; otherwise a
+-- title strip above the main area where each title wraps over its own panel's
+-- columns. The strip is a split (the rows it takes push the panels down) whose last
+-- row is its status line, with a float drawn over both (a split's status line
+-- belongs to the statusline plugin).
+----------------------------------------------------------------------------------------
+
+--- Titles for the main-area panes: { { win, num, title }, ... }.
+function L:set_titles(list)
+	self.titles = {}
+	for _, t in ipairs(list) do
+		if api.nvim_win_is_valid(t[1]) then
+			self.titles[t[1]] = { num = t[2], title = util.sanitize(t[3] or "") }
+		end
+	end
+	self:render_titles()
+end
+
+function L:header_open()
+	return self.header ~= nil and self.header.win ~= nil and api.nvim_win_is_valid(self.header.win)
+end
+
+-- Rows from the top of the main area to the bottom of its panes.
+function L:_main_rows()
+	local p = self:panes()[1]
+	local info = p and vim.fn.getwininfo(p)[1]
+	if not info then
+		return 0
+	end
+	local rows = info.height + (info.winbar or 0)
+	if self:header_open() then
+		rows = rows + api.nvim_win_get_height(self.header.win) + 1
+	end
+	return rows
+end
+
+function L:render_titles()
+	if not (self:valid() and self.titles) then
 		return
 	end
-	local t = util.sanitize(title or ""):gsub("%%", "%%%%")
-	local bar = ("%%#DiffViewPanelNumber#[%d]%%* %s"):format(num, t)
-	pcall(api.nvim_set_option_value, "winbar", bar, { scope = "local", win = win })
+	local max_lines = math.max(1, self.opts.title_max_lines or 3)
+	local plan, height = {}, 1
+	for _, win in ipairs(self:panes()) do
+		local t = self.titles[win]
+		if t then
+			plan[win] = header.title_lines(t.num, t.title, api.nvim_win_get_width(win), max_lines)
+			height = math.max(height, #plan[win].lines)
+		end
+	end
+	local here = api.nvim_get_current_tabpage() == self.tab
+	self.titles_dirty = not here
+	if height > 1 and here and self:_main_rows() >= height + 4 and self:_open_header(height) then
+		for _, win in ipairs(self:main_windows()) do
+			set_winbar(win, "")
+		end
+		self.header.plan, self.header.height = plan, height
+		self:draw_header()
+		return
+	end
+	self:close_header()
+	for _, win in ipairs(self:panes()) do
+		local t = self.titles[win]
+		set_winbar(win, t and winbar_text(t.num, t.title) or "")
+	end
+	for g in pairs(self.gutters) do
+		set_winbar(g, " ") -- keeps gutter rows level with the panes' rows
+	end
+end
+
+function L:_open_header(height)
+	local h = self.header or {}
+	self.header = h
+	local rows = height - 1 -- the split's status line is the last row
+	if self:header_open() then
+		if api.nvim_win_get_height(h.win) ~= rows then
+			pcall(api.nvim_win_set_height, h.win, rows)
+		end
+		return true
+	end
+	local mains = self:main_windows()
+	local widths = {}
+	for _, w in ipairs(mains) do
+		widths[w] = api.nvim_win_get_width(w)
+	end
+	if not (h.buf and api.nvim_buf_is_valid(h.buf)) then
+		h.buf = util.scratch("titles")
+		vim.bo[h.buf].bufhidden = "hide"
+	end
+	local ok, win = pcall(api.nvim_open_win, h.buf, false, { split = "above", win = -1, height = rows, noautocmd = true })
+	if not ok then
+		return false
+	end
+	h.win = win
+	set_wo(win, {
+		winfixheight = true,
+		winfixbuf = true,
+		number = false,
+		relativenumber = false,
+		signcolumn = "no",
+		foldcolumn = "0",
+		statuscolumn = "",
+		wrap = false,
+		cursorline = false,
+		list = false,
+		spell = false,
+		winbar = "",
+		fillchars = "eob: ",
+	})
+	-- the strip spans the main area only: the side menu moves back to the full height
+	if self:side_open() then
+		local sw = api.nvim_win_get_width(self.side_win)
+		pcall(api.nvim_win_set_config, self.side_win, { split = "left", win = -1 })
+		pcall(api.nvim_win_set_width, self.side_win, sw)
+	end
+	for i = 1, #mains - 1 do
+		pcall(api.nvim_win_set_width, mains[i], widths[mains[i]])
+	end
+	pcall(api.nvim_win_set_height, win, rows)
+	return true
+end
+
+function L:close_header()
+	local h = self.header
+	if not h then
+		return
+	end
+	if h.float and api.nvim_win_is_valid(h.float) then
+		pcall(api.nvim_win_close, h.float, true)
+	end
+	h.float = nil
+	if h.win and api.nvim_win_is_valid(h.win) then
+		local mains = self:main_windows()
+		local widths = {}
+		for _, w in ipairs(mains) do
+			widths[w] = api.nvim_win_get_width(w)
+		end
+		pcall(api.nvim_win_close, h.win, true)
+		for i = 1, #mains - 1 do
+			pcall(api.nvim_win_set_width, mains[i], widths[mains[i]])
+		end
+	end
+	h.win = nil
+end
+
+local header_ns = api.nvim_create_namespace("diff_view_header")
+
+--- (Re)draw the title float over the strip.
+function L:draw_header()
+	local h = self.header
+	if not (h and self:header_open() and h.plan) then
+		return
+	end
+	local info = vim.fn.getwininfo(h.win)[1]
+	local total, height = info.width, h.height
+	local cur = api.nvim_get_current_win()
+	local cols = {}
+	for _, w in ipairs(self:main_windows()) do
+		local wi = vim.fn.getwininfo(w)[1]
+		local p = h.plan[w]
+		cols[#cols + 1] = {
+			offset = wi.wincol - info.wincol,
+			width = wi.width,
+			prefix = p and p.prefix,
+			lines = p and p.lines,
+			current = w == cur,
+		}
+	end
+	local sep = vim.opt.fillchars:get().vert or "│"
+	local lines, hls = header.render(cols, total, height, sep)
+	if not (h.fbuf and api.nvim_buf_is_valid(h.fbuf)) then
+		h.fbuf = util.scratch()
+		vim.bo[h.fbuf].bufhidden = "hide"
+	end
+	util.set_lines(h.fbuf, lines)
+	api.nvim_buf_clear_namespace(h.fbuf, header_ns, 0, -1)
+	for _, hl in ipairs(hls) do
+		pcall(api.nvim_buf_set_extmark, h.fbuf, header_ns, hl[1], hl[2], {
+			end_col = hl[3],
+			hl_group = hl[4],
+			priority = hl[5] or 50,
+		})
+	end
+	local cfg = {
+		relative = "win",
+		win = h.win,
+		row = 0,
+		col = 0,
+		width = total,
+		height = height,
+		focusable = false,
+		style = "minimal",
+		zindex = 20,
+	}
+	if h.float and api.nvim_win_is_valid(h.float) then
+		api.nvim_win_set_config(h.float, cfg)
+	else
+		cfg.noautocmd = true
+		h.float = api.nvim_open_win(h.fbuf, false, cfg)
+		vim.wo[h.float].winhighlight = "Normal:WinBarNC"
+	end
 end
 
 --- Focusable panels in number order: side menu first (when open), then panes.
@@ -295,9 +539,12 @@ function L:close()
 		local nr = api.nvim_tabpage_get_number(self.tab)
 		pcall(vim.cmd, "tabclose! " .. nr)
 	end
-	if self.placeholder and api.nvim_buf_is_valid(self.placeholder) then
-		pcall(api.nvim_buf_delete, self.placeholder, { force = true })
+	for _, b in ipairs({ self.placeholder, self.header and self.header.buf, self.header and self.header.fbuf }) do
+		if b and api.nvim_buf_is_valid(b) then
+			pcall(api.nvim_buf_delete, b, { force = true })
+		end
 	end
+	self.header = nil
 end
 
 M.GUTTER = GUTTER

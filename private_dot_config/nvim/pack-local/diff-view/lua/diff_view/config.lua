@@ -13,6 +13,8 @@ M.defaults = {
 	max_cost = 4096,
 	flatten_dirs = true,
 	icons = true,
+	title_max_lines = 3, -- panel titles wrap onto up to this many rows, then shorten in the middle
+	commit_list_max = 5000, -- :dsingle without an argument lists at most this many commits
 	-- connector gutters: "auto" draws smooth image ribbons when the terminal supports
 	-- Kitty graphics (Kitty, Ghostty, herdr in those; tmux with allow-passthrough),
 	-- else block characters; "kitty" / "cells" force one

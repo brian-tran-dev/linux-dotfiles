@@ -56,6 +56,8 @@ local function comparison_label()
 		return "history"
 	elseif c.mode == "now" then
 		return "HEAD~1 → HEAD"
+	elseif c.mode == "single" then
+		return ("%s~1 → %s"):format(c.label, c.label)
 	elseif c.mode == "cmp" then
 		return c.a .. " → " .. c.b
 	end
@@ -164,6 +166,29 @@ local function map_common(buf, real)
 	keys.map(buf, "n", "<leader>/", function()
 		M.help()
 	end, { desc = "diff-view: keys and commands", check = check })
+	-- right-click in the file tree, from any session window (a click uses the keys of
+	-- the window it was made from); anywhere else it keeps its normal behaviour. Quick
+	-- clicks on the same row arrive as double / triple clicks: each one toggles too.
+	if rt and rt.tv then
+		for _, lhs in ipairs({ "<RightMouse>", "<2-RightMouse>", "<3-RightMouse>", "<4-RightMouse>" }) do
+			keys.map(buf, { "n", "i" }, lhs, function()
+				if api.nvim_get_mode().mode:sub(1, 1) == "i" then
+					vim.cmd("stopinsert")
+				end
+				local pos = vim.fn.getmousepos()
+				if rt and rt.tv then
+					rt.tv:click(pos.line)
+				end
+			end, {
+				desc = "diff-view: right-click a folder to expand / collapse it, a file to open it",
+				check = function()
+					local tv = rt and rt.tv
+					local pos = vim.fn.getmousepos()
+					return tv ~= nil and tv.win ~= nil and pos.winid == tv.win and pos.line > 0
+				end,
+			})
+		end
+	end
 end
 
 local function is_real(buf)
@@ -315,7 +340,7 @@ local function show_pane(buf, title)
 	util.set_win_buf(wins[1], buf)
 	rt.layout:pane_options(wins[1], "single")
 	vim.wo[wins[1]].winfixbuf = false
-	rt.layout:winbar(wins[1], 2, title)
+	rt.layout:set_titles({ { wins[1], 2, title } })
 	rt.pane_buf = buf
 	rt.view_kind = "pane"
 	map_common(buf, false)
@@ -336,11 +361,13 @@ local function set_winbars(entry)
 	local path = entry and entry.path or ""
 	if rt.view_kind == "conflict" then
 		if #panes >= 3 then
-			rt.layout:winbar(panes[1], 2, "ours · " .. path)
-			rt.layout:winbar(panes[2], 3, "result · " .. path)
-			rt.layout:winbar(panes[3], 4, "theirs · " .. path)
+			rt.layout:set_titles({
+				{ panes[1], 2, "ours · " .. path },
+				{ panes[2], 3, "result · " .. path },
+				{ panes[3], 4, "theirs · " .. path },
+			})
 		elseif panes[1] then
-			rt.layout:winbar(panes[1], 2, path)
+			rt.layout:set_titles({ { panes[1], 2, path } })
 		end
 		return
 	end
@@ -358,14 +385,13 @@ local function set_winbars(entry)
 		else
 			new_title = ("new · %s · %s"):format(newrev and short(newrev) or "working tree", path)
 		end
-		rt.layout:winbar(panes[1], 2, old_title)
-		rt.layout:winbar(panes[2], 3, new_title)
+		rt.layout:set_titles({ { panes[1], 2, old_title }, { panes[2], 3, new_title } })
 	elseif panes[1] then
 		local title = path
 		if entry.old_path then
 			title = entry.old_path .. " → " .. path
 		end
-		rt.layout:winbar(panes[1], 2, title .. "  ·  " .. comparison_label())
+		rt.layout:set_titles({ { panes[1], 2, title .. "  ·  " .. comparison_label() } })
 	end
 end
 
@@ -675,13 +701,9 @@ end
 -- <leader>ff: pick one of the listed files (commit sessions)
 ----------------------------------------------------------------------------------------
 
---- Show a file of the tree in the main area and focus its pane.
-local function open_path(path)
-	if not (rt and rt.tree and rt.tv) then
-		return
-	end
-	local idx = rt.tree:find(path, "file")
-	if not idx then
+--- Show tree node `idx` (a file) in the main area and focus its pane.
+local function open_node(idx)
+	if not (rt and rt.tree and rt.tv and idx) then
 		return
 	end
 	rt.tv:goto_node(idx) -- opens its folders; moves the tree cursor when the menu is open
@@ -689,6 +711,13 @@ local function open_path(path)
 	select_node(idx)
 	if rt and rt.focus_token and rt.token < rt.focus_token then
 		rt.focus_token = nil
+	end
+end
+
+--- Show a file of the tree in the main area and focus its pane.
+local function open_path(path)
+	if rt and rt.tree then
+		open_node(rt.tree:find(path, "file"))
 	end
 end
 
@@ -823,6 +852,8 @@ local function list_files(cb)
 			c.a_rev, c.b_rev = a, b
 			status.commits(root, a, b, cb)
 		end)
+	elseif c.mode == "single" then
+		return status.commits(root, c.a_rev, c.b_rev, cb)
 	elseif c.mode == "cmp" then
 		return status.commits(root, c.a, c.b, cb)
 	end
@@ -928,6 +959,7 @@ local LOCAL_CMDS = {
 	{ "dview", "DView" },
 	{ "dinfo", "DInfo" },
 	{ "dnow", "DNow", "commit" },
+	{ "dsingle", "DSingle", "commit" },
 	{ "dcmp", "DCmp", "commit" },
 	{ "dwork", "DWork", "commit" },
 }
@@ -975,9 +1007,26 @@ local function install_commands()
 		cmd("DNow", function()
 			M.compare({ mode = "now" })
 		end, { desc = "diff-view: HEAD against its parent" })
+		cmd("DSingle", function(a)
+			if a.args == "" then
+				return M.pick_commit()
+			end
+			M.single(a.args)
+		end, {
+			nargs = "?",
+			complete = function(arglead)
+				return revisions_complete(arglead)
+			end,
+			desc = "diff-view: one commit against its parent",
+		})
 		cmd("DCmp", function(a)
 			if #a.fargs ~= 2 then
 				return util.notify("Usage: :dcmp <old> <new>", vim.log.levels.WARN)
+			end
+			for _, r in ipairs(a.fargs) do
+				if r:sub(1, 1) == "-" then
+					return util.notify("Not a revision: " .. util.sanitize(r), vim.log.levels.WARN)
+				end
 			end
 			M.compare({ mode = "cmp", a = a.fargs[1], b = a.fargs[2] })
 		end, {
@@ -1159,6 +1208,9 @@ local function show()
 			end,
 			on_open = function()
 				focus_main()
+			end,
+			on_activate = function(idx)
+				open_node(idx)
 			end,
 			on_marks = function()
 				if rt and rt.view_kind == "pane" and state.cursor_kind == "dir" then
@@ -1402,6 +1454,158 @@ function M.compare(c)
 	M.refresh(true)
 end
 
+--- `:dsingle <rev>`: the commit `rev` resolves to, against its first parent.
+function M.single(rev)
+	if not rt or state.kind ~= "commit" then
+		return
+	end
+	rev = vim.trim(rev or "")
+	local root = rt.root
+	require("diff_view.status").commit_revs(root, rev, function(parent, commit)
+		if not rt or rt.root ~= root then
+			return
+		end
+		if not commit then
+			return util.notify("Not a commit: " .. util.sanitize(rev), vim.log.levels.WARN)
+		end
+		M.compare({ mode = "single", label = commit:sub(1, 7), a_rev = parent, b_rev = commit })
+	end)
+end
+
+local function commit_preview_lines(c, out)
+	local lines = {
+		("commit %s"):format(c.hash),
+		("Author: %s"):format(c.author),
+		("Date:   %s (%s)"):format(c.date, c.ago),
+	}
+	if c.refs ~= "" then
+		lines[#lines + 1] = ("Refs:   %s"):format(c.refs)
+	end
+	lines[#lines + 1] = ""
+	for line in (out or ""):gmatch("([^\n]*)\n?") do
+		if not (line == "" and lines[#lines] == "") then -- one blank line at most
+			lines[#lines + 1] = line
+		end
+	end
+	while lines[#lines] == "" do
+		lines[#lines] = nil
+	end
+	return vim.tbl_map(util.sanitize, lines)
+end
+
+--- `:dsingle` without an argument: pick one of HEAD's commits, newest first.
+--- Uses the snacks.nvim picker when it is installed, otherwise vim.ui.select.
+function M.pick_commit()
+	if not rt or state.kind ~= "commit" then
+		return
+	end
+	local root = rt.root
+	local max = opts().commit_list_max
+	require("diff_view.status").commit_list(root, max, function(list, err)
+		if not rt or rt.root ~= root then
+			return
+		end
+		if not list then
+			return util.notify("git failed: " .. util.sanitize(err or "?"), vim.log.levels.ERROR)
+		end
+		if #list == 0 then
+			return util.notify("No commits yet")
+		end
+		for _, c in ipairs(list) do
+			c.author, c.refs, c.subject = util.sanitize(c.author), util.sanitize(c.refs), util.sanitize(c.subject)
+		end
+		local function choose(c)
+			vim.schedule(function()
+				if rt and rt.root == root then
+					M.single(c.hash)
+				end
+			end)
+		end
+		local title = ("Commits (newest first%s)"):format(#list >= max and (", latest " .. max) or "")
+		local ok, snacks = pcall(require, "snacks")
+		if ok and type(snacks) == "table" and snacks.picker and snacks.picker.pick then
+			local items = {}
+			for i, c in ipairs(list) do
+				items[i] = {
+					text = table.concat({ c.short, c.subject, c.author, c.refs, c.date }, " "),
+					dv_commit = c,
+				}
+			end
+			-- message and changed files, read when the item is first previewed
+			local shown = {}
+			snacks.picker.pick({
+				title = title,
+				items = items,
+				format = function(item)
+					local c = item.dv_commit
+					local ret = {
+						{ c.short, "DiffViewLogHash" },
+						{ " " },
+						{ c.date, "DiffViewLogDate" },
+						{ " " },
+					}
+					if c.refs ~= "" then
+						ret[#ret + 1] = { "(" .. c.refs .. ") ", "DiffViewLogBranch" }
+					end
+					ret[#ret + 1] = { c.subject }
+					ret[#ret + 1] = { "  " .. c.author, "DiffViewLogAuthor" }
+					return ret
+				end,
+				preview = function(ctx)
+					local c = ctx.item.dv_commit
+					local function put(lines)
+						ctx.preview:reset()
+						ctx.preview:set_lines(lines)
+						ctx.preview:highlight({ ft = "git" })
+						ctx.preview:set_title(c.short)
+					end
+					if shown[c.hash] then
+						return put(shown[c.hash])
+					end
+					put(commit_preview_lines(c, "…"))
+					git.run(root, {
+						"show",
+						"--no-color",
+						"--no-ext-diff",
+						"--no-textconv",
+						"--stat=200",
+						"--format=%B",
+						"--end-of-options",
+						c.hash,
+						"--",
+					}, {}, function(res)
+						shown[c.hash] = commit_preview_lines(c, res.code == 0 and res.stdout or res.stderr)
+						local okc, cur = pcall(function()
+							return ctx.picker:current()
+						end)
+						if okc and cur and cur.dv_commit == c and not ctx.picker.closed then
+							pcall(put, shown[c.hash])
+						end
+					end)
+				end,
+				confirm = function(picker, item)
+					picker:close()
+					if item then
+						choose(item.dv_commit)
+					end
+				end,
+			})
+			return
+		end
+		vim.ui.select(list, {
+			prompt = title,
+			format_item = function(c)
+				local refs = c.refs ~= "" and ("(" .. c.refs .. ") ") or ""
+				return ("%s %s %s%s  %s"):format(c.short, c.date, refs, c.subject, c.author)
+			end,
+		}, function(c)
+			if c then
+				choose(c)
+			end
+		end)
+	end)
+end
+
 function M.info()
 	if not rt then
 		return
@@ -1412,7 +1616,7 @@ function M.info()
 	end
 	local panes = rt.layout:panes()
 	local c = vim.deepcopy(state.comparison)
-	if c.mode == "now" then
+	if c.mode == "now" or c.mode == "single" then
 		c.a, c.b = c.a_rev, c.b_rev
 	end
 	info.toggle({

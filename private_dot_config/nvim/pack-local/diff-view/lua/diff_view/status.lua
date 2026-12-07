@@ -344,19 +344,70 @@ end
 
 --- Resolve the two sides of :dnow: HEAD's first parent (or the empty tree) and HEAD.
 function M.now_revs(root, cb)
-	git.run(root, { "rev-parse", "--verify", "-q", "HEAD" }, {}, function(h)
-		if h.code ~= 0 then
+	M.commit_revs(root, "HEAD", cb)
+end
+
+--- `rev` (anything git resolves to a commit) and its first parent: `cb(parent, commit)`
+--- with full ids; the empty tree stands in for the parent of a first commit;
+--- `cb(nil, nil)` when `rev` is not a commit. Revisions starting with "-" are refused
+--- (git would read them as options).
+---@param rev string
+---@param cb fun(parent: string|nil, commit: string|nil)
+function M.commit_revs(root, rev, cb)
+	if type(rev) ~= "string" or rev == "" or rev:sub(1, 1) == "-" or rev:find("[%z\n]") then
+		return vim.schedule(function()
+			cb(nil, nil)
+		end)
+	end
+	git.run(root, { "rev-parse", "--verify", "-q", "--end-of-options", rev .. "^{commit}" }, {}, function(h)
+		local commit = h.code == 0 and vim.trim(h.stdout) or ""
+		if not commit:match("^%x+$") then
 			return cb(nil, nil)
 		end
-		local head = vim.trim(h.stdout)
-		git.run(root, { "rev-parse", "--verify", "-q", "HEAD^1" }, {}, function(p)
+		git.run(root, { "rev-parse", "--verify", "-q", "--end-of-options", commit .. "^1" }, {}, function(p)
 			if p.code == 0 then
-				return cb(vim.trim(p.stdout), head)
+				return cb(vim.trim(p.stdout), commit)
 			end
 			M.empty_tree(root, function(empty)
-				cb(empty, head)
+				cb(empty, commit)
 			end)
 		end)
+	end)
+end
+
+--- Commits reachable from HEAD, newest first, at most `max`:
+--- { hash, short, author, date (YYYY-MM-DD), ago (relative), refs, subject }[].
+---@param cb fun(list: table[]|nil, err: string|nil)
+function M.commit_list(root, max, cb)
+	git.run(root, {
+		"log",
+		"-z",
+		"--max-count=" .. tostring(max),
+		"--format=%H%x1f%h%x1f%an%x1f%ad%x1f%ar%x1f%D%x1f%s",
+		"--date=short",
+		"--no-show-signature",
+		"HEAD",
+		"--",
+	}, {}, function(res)
+		if res.code ~= 0 then
+			return cb(nil, vim.trim(res.stderr))
+		end
+		local out = {}
+		for rec in res.stdout:gmatch("[^%z]+") do
+			local f = vim.split(rec, "\31", { plain = true })
+			if #f >= 7 and f[1]:match("^%x+$") then
+				out[#out + 1] = {
+					hash = f[1],
+					short = f[2],
+					author = f[3],
+					date = f[4],
+					ago = f[5],
+					refs = f[6],
+					subject = f[7],
+				}
+			end
+		end
+		cb(out)
 	end)
 end
 

@@ -20,6 +20,12 @@
 - `<leader>j` / `<leader>k`: on a folder → next / previous row with the same parent (files or folders), skipping over its contents; on a file → next / previous sibling of its parent folder. At the end of the list nothing happens.
 - `h` / `<Left>` from any row: jump to the parent folder row; on a top-level row nothing happens.
 - `<CR>` / `l` / `o` / `<Right>`: on a folder, expand or collapse it; on a file, focus the diff pane.
+- Right-click (any session panel may be focused):
+  - On a folder: expand or collapse it. The cursor stays on its row and the main area keeps what it shows, so folders can be opened to look around; only when collapsing hides the cursor's row does the cursor move onto that folder (as with the keyboard). The rows above stay where they are.
+  - On a sticky-header row: that pinned folder expands or collapses (the header float lets clicks through, so the click is mapped from the line under it back to the pinned folder).
+  - On a file: like `l` — open it and focus its diff (when it is already shown, just focus it).
+  - Quick repeated clicks on the same row arrive as double / triple clicks; each one toggles again.
+  - A click is handled with the keys of the window it was made from, so the mapping sits on every session buffer and checks which window was clicked (`getmousepos()`); anywhere outside the tree the right button keeps its normal behaviour (popup menu, `'mousemodel'`), and in insert mode the click leaves insert mode first.
 
 ## Folding the tree
 - `ca`: collapse every folder except this folder's ancestors (kept open so it stays visible) and this folder's own subtree, whose expanded/collapsed state is kept as it was. On a file, acts on its parent folder.

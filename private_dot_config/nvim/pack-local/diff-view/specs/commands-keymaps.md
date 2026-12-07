@@ -19,7 +19,8 @@
 - `:dview single|multiple` → `:DView` — switch the view mode (all session kinds); completes `single`, `multiple`.
 - `:dinfo` → `:DInfo` — branch/commit info float (all session kinds); see [info.md](info.md).
 - `:dnow` → `:DNow` — `HEAD` against its first parent (`:diffCommit` only).
-- `:dcmp <a> <b>` → `:DCmp` — compare two revisions; both arguments complete local branches, remote branches, tags and the 50 most recent commits (`:diffCommit` only).
+- `:dsingle [commit|branch]` → `:DSingle` — one commit against its first parent; without an argument, a picker of `HEAD`'s commits, newest first (`:diffCommit` only, see [comparisons.md](comparisons.md)). Completes like `:dcmp`.
+- `:dcmp <a> <b>` → `:DCmp` — compare two revisions; both arguments complete local branches, remote branches, tags and the 50 most recent commits (`:diffCommit` only). An argument starting with `-` is refused ("Not a revision"), so it can never reach git as an option.
 - `:dwork` → `:DWork` — back to the default working-changes comparison (`:diffCommit` only).
 
 ## Keys in every session panel
@@ -31,6 +32,7 @@
 ## Side menu — file tree (`:diffCommit`, `:diffConflict`)
 - `j` / `k`, `<Down>` / `<Up>` — move; the main area previews the file, or shows a folder summary on a folder.
 - `<CR>`, `l`, `o`, `<Right>` — on a folder: expand / collapse. On a file: focus the diff pane.
+- Right-click — on a folder: expand / collapse it, leaving the cursor and the main area as they are; on a file: open it and focus its diff. Works from any session panel (see [file-tree.md](file-tree.md)).
 - `h`, `<Left>` — jump to the parent folder (from any row).
 - `<leader>j` / `<leader>k` — on a folder: next / previous sibling. On a file: next / previous sibling of its parent folder.
 - `ca` — collapse every other folder, keeping this folder and its children as they are (on a file: acts on its parent folder).

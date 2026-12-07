@@ -15,7 +15,7 @@
   - Every panel: `<C-s>`, `<leader>1 … <leader>9` (hint: this session's panel numbers and names, e.g. `1 Files · 2 old · 3 new`), `<leader>ff` (`:diffCommit` only), `<leader>/`.
   - File tree (`:diffCommit`, `:diffConflict`), History list (`:diffLog`), Diff panes (`:diffCommit`, `:diffLog`), Conflict panes (`:diffConflict`).
   - Deleted lines: only in the single view when the pane holds your real file (`:diffCommit` working changes).
-- **Commands** below: "This session" (`:dview` with the current mode, `:dinfo`, `:dnow` / `:dcmp` / `:dwork` in `:diffCommit`, `:dend`), then "Any time" (`:diffToggle`, `:diffCommit`, `:diffConflict`, `:diffLog`, `:DiffViewInfo`, `:DiffViewBuild`).
+- **Commands** below: "This session" (`:dview` with the current mode, `:dinfo`, `:dnow` / `:dsingle` / `:dcmp` / `:dwork` in `:diffCommit`, `:dend`), then "Any time" (`:diffToggle`, `:diffCommit`, `:diffConflict`, `:diffLog`, `:DiffViewInfo`, `:DiffViewBuild`).
 - Every row: the key or command, what it does, and a dimmed hint after ` — ` where one helps (arguments, what Tab completes, edge behaviour).
 - The rows are data in `help.lua`; each key row names the session mappings behind it and each command row its command, and tests check that they exist in every session kind, so the modal cannot list a key that does nothing.
 

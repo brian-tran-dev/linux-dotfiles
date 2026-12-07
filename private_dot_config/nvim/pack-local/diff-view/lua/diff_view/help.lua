@@ -20,6 +20,7 @@ local function tree_rows()
 	return {
 		{ "j / k", "move; the main area shows the row under the cursor", "a folder shows its summary" },
 		{ "<CR> / l / o", "folder: expand or collapse · file: focus the diff", keys = { "<CR>", "l", "o", "<Right>" } },
+		{ "right-click", "folder: expand or collapse · file: open it", "works from any panel", keys = { "<RightMouse>" } },
 		{ "h", "jump to the parent folder", keys = { "h", "<Left>" } },
 		{ "<leader>j / <leader>k", "next / previous sibling", "on a file: its folder's siblings", keys = { "<leader>j", "<leader>k" } },
 		{ "ca", "collapse every other folder", "keeps this one as it is", keys = { "ca" } },
@@ -84,6 +85,7 @@ local function session_commands(ctx)
 	if ctx.kind == "commit" then
 		vim.list_extend(rows, {
 			{ ":dnow", "HEAD against its parent", cmd = "DNow" },
+			{ ":dsingle [commit|branch]", "one commit against its parent", "no argument: pick from the commits, newest first", cmd = "DSingle" },
 			{ ":dcmp <old> <new>", "compare two revisions", "Tab completes branches, tags and recent commits", cmd = "DCmp" },
 			{ ":dwork", "back to the working changes", cmd = "DWork" },
 		})

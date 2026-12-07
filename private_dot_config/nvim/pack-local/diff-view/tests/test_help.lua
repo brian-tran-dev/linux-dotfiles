@@ -41,7 +41,7 @@ H.test("content: commit session, cursor in the tree", function()
 	H.check("<leader>ff listed", has_lhs(c, "<leader>ff"))
 	H.check("panel numbers in the hint", c.keys[2].rows[2][3] == "1 Files · 2 diff", c.keys[2].rows[2])
 	H.check("keys first, then commands", #c.commands == 2 and c.commands[1].title == "This session")
-	H.check("commit commands", vim.deep_equal(cmds(c), { "DView", "DInfo", "DNow", "DCmp", "DWork", "DEnd", "DiffToggle", "DiffCommit", "DiffConflict", "DiffLog", "DiffViewInfo", "DiffViewBuild" }), cmds(c))
+	H.check("commit commands", vim.deep_equal(cmds(c), { "DView", "DInfo", "DNow", "DSingle", "DCmp", "DWork", "DEnd", "DiffToggle", "DiffCommit", "DiffConflict", "DiffLog", "DiffViewInfo", "DiffViewBuild" }), cmds(c))
 	H.check(":dview hint shows the current view", c.commands[1].rows[1][3] == "now: single")
 end)
 

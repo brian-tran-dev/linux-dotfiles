@@ -187,6 +187,55 @@ H.test("sticky ancestor header", function()
 	vim.cmd("silent! only")
 end)
 
+H.test("right-click: folders toggle in place, files open, sticky rows", function()
+	local tv, _, opened, win = make_view(FILES)
+	local activated = {}
+	tv.on_activate = function(idx)
+		activated[#activated + 1] = idx
+	end
+	local app = tv.tree:find("src/app.ts", "file")
+	tv:goto_node(app)
+	local docs = tv.tree:find("docs", "dir")
+	tv:click(tv.row_of[docs])
+	H.check("folder collapses", tv.tree.nodes[docs].expanded == false)
+	H.check("cursor stays on its file", tv:current() == app)
+	tv:click(tv.row_of[docs])
+	H.check("folder expands again", tv.tree.nodes[docs].expanded == true and tv:current() == app)
+	local src = tv.tree:find("src", "dir")
+	tv:click(tv.row_of[src])
+	H.check("collapsing the cursor's folder moves the cursor onto it", tv.tree.nodes[src].expanded == false and tv:current() == src)
+	tv:click(tv.row_of[src])
+	local a = tv.tree:find("docs/a.md", "file")
+	tv:click(tv.row_of[a])
+	H.check("file not shown yet: opened and focused (on_activate)", activated[#activated] == a and tv:current() == a)
+	tv:set_previewed(a)
+	tv:click(tv.row_of[a])
+	H.check("file already shown: only focused (on_open)", opened[#opened] == a and #activated == 1)
+	tv:click(0)
+	tv:click(999)
+	H.check("clicks outside the rows do nothing", #activated == 1 and #opened == 1)
+	tv:destroy()
+	vim.cmd("silent! only")
+	-- sticky header rows: clicks pass through the float to the line under it
+	local many = {}
+	for i = 1, 60 do
+		many[#many + 1] = f(("pkg/sub/file%02d.lua"):format(i))
+	end
+	many[#many + 1] = f("pkg/other/z.lua")
+	tv, _, _, win = make_view(many)
+	vim.cmd("resize 12")
+	api.nvim_win_set_cursor(win, { 30, 0 })
+	vim.fn.winrestview({ topline = 25 })
+	tv:update_sticky()
+	H.check("sticky header shown", tv.sticky_win ~= nil and tv._sticky_anc ~= nil and #tv._sticky_anc >= 1)
+	local pinned = tv._sticky_anc[1]
+	local under = tv.rows[25] -- the row hidden under the header's first row
+	tv:click(25)
+	H.check("the pinned folder collapses, not the row under it", tv.tree.nodes[pinned].expanded == false and (under == pinned or tv.tree.nodes[under].kind == "file"))
+	tv:destroy()
+	vim.cmd("silent! only")
+end)
+
 H.test("mouse wheel scrolls the tree to its end under the sticky header", function()
 	-- runs in a child Neovim: WinScrolled and CursorMoved must fire by themselves
 	local c = H.child()

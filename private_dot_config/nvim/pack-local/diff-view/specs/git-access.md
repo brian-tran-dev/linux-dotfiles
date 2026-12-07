@@ -14,7 +14,8 @@
 - `core.fsmonitor=false` and `log.showSignature=false` stop git from starting fsmonitor hooks or gpg.
 
 ## Read-only towards the repository
-- Commands used: `rev-parse`, `diff`, `ls-files`, `status --porcelain=v2`, `cat-file --batch`, `log`, `rev-list`, `for-each-ref`, and `add -N` on the temporary index only.
+- Commands used: `rev-parse`, `diff`, `ls-files`, `status --porcelain=v2`, `cat-file --batch`, `log`, `rev-list`, `for-each-ref`, `show --stat` (the `:dsingle` picker preview), and `add -N` on the temporary index only.
+- Revisions typed by you (`:dcmp`, `:dsingle`) that start with `-` are refused before any git call; resolved revisions are passed after `--end-of-options` where git takes options.
 - Never: `add` on the real index, `commit`, `checkout`, `switch`, `reset`, `restore`, `stash`, `merge`, `rebase`, `rm`, `mv`.
 - The only writes the plugin makes are to buffers you are editing (normal `:w` saves them), conflict accepts into the file buffer, and the temporary index below.
 

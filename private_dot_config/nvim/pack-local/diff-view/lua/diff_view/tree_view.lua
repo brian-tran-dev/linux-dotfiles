@@ -249,6 +249,7 @@ function TV:close_sticky()
 		api.nvim_win_close(self.sticky_win, true)
 	end
 	self.sticky_win = nil
+	self._sticky_anc = nil
 end
 
 --- Keep the list from scrolling past its end: the last row stays at the bottom
@@ -330,6 +331,7 @@ function TV:update_sticky()
 	for i, a in ipairs(anc) do
 		lines[i], hls[i] = self:row(a, self:width())
 	end
+	self._sticky_anc = anc
 	if not (self.sticky_buf and api.nvim_buf_is_valid(self.sticky_buf)) then
 		self.sticky_buf = util.scratch()
 		vim.bo[self.sticky_buf].bufhidden = "hide"
@@ -390,6 +392,55 @@ function TV:toggle_or_open()
 		self:render(idx)
 	elseif self.on_open then
 		self.on_open(idx)
+	end
+end
+
+--- Right-click on the tree at buffer line `line` of its window: a folder expands or
+--- collapses where it is (the cursor stays on its row unless that row goes away
+--- inside the collapsed folder), a file opens like `l`. Clicks pass through the
+--- sticky header float to the line under it, so its rows map to their folders.
+---@param line integer
+function TV:click(line)
+	local win = self.win
+	if not (win and api.nvim_win_is_valid(win)) or line < 1 then
+		return
+	end
+	local k = line - vim.fn.line("w0", win) + 1
+	local idx
+	if self._sticky_anc and k >= 1 and k <= #self._sticky_anc then
+		idx = self._sticky_anc[k]
+	else
+		idx = self.rows[line]
+	end
+	local n = idx and self.tree.nodes[idx]
+	if not n then
+		return
+	end
+	if n.kind == "dir" then
+		local cur = self:current()
+		n.expanded = not n.expanded
+		local keep = cur
+		if not n.expanded and cur and cur ~= idx and vim.tbl_contains(self.tree:ancestors(cur), idx) then
+			keep = idx
+		end
+		local view = api.nvim_win_call(win, vim.fn.winsaveview)
+		self:render(keep)
+		-- the rows above stay put: no jump to bring the cursor row into view
+		if self.row_of[keep] then
+			api.nvim_win_call(win, function()
+				vim.fn.winrestview({ topline = view.topline })
+			end)
+			self:update_sticky()
+		end
+		return
+	end
+	self:goto_node(idx)
+	if self._previewed == self:_key(idx) then
+		if self.on_open then
+			self.on_open(idx)
+		end
+	elseif self.on_activate then
+		self.on_activate(idx)
 	end
 end
 
@@ -540,7 +591,8 @@ end
 ----------------------------------------------------------------------------------------
 
 --- Create the tree view.
----@param o { root: string, tree: DVTree, opts: table, on_preview: fun(idx: integer), on_open: fun(idx: integer), on_marks?: fun(), empty_text?: string }
+---@param o { root: string, tree: DVTree, opts: table, on_preview: fun(idx: integer), on_open: fun(idx: integer), on_activate?: fun(idx: integer), on_marks?: fun(), empty_text?: string }
+---   on_open: the shown file was opened (focus it); on_activate: open another file and focus it
 function M.new(o)
 	local self = setmetatable({
 		root = o.root,
@@ -548,6 +600,7 @@ function M.new(o)
 		opts = o.opts,
 		on_preview = o.on_preview,
 		on_open = o.on_open,
+		on_activate = o.on_activate,
 		on_marks = o.on_marks,
 		empty_text = o.empty_text,
 		mark_state = {},

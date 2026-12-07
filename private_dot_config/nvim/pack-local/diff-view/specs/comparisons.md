@@ -9,6 +9,14 @@
 - `HEAD` against its first parent; for the first commit of a repository, against an empty tree.
 - Both sides are read-only.
 
+## `:dsingle [commit|branch]`
+- One commit against its first parent, like `:dnow` for any commit; for the first commit of a repository, against an empty tree.
+- The argument is anything git resolves to a commit (hash or short hash, branch, tag, `HEAD~3`); a branch means its tip commit, resolved once (the comparison stays on that commit if the branch moves later). The title and `:dinfo` name it by its short hash: `abc1234~1 → abc1234`.
+- Not a commit (or starting with `-`): "Not a commit: …" and the current comparison stays.
+- Without an argument: a picker of the commits reachable from `HEAD`, newest first, at most `commit_list_max` (default 5000; the title says so when the list was cut). Rows show short hash, date, branches and tags, subject and author; fuzzy matching covers all of them.
+  - snacks.nvim picker when installed: the preview shows the commit's header, full message and changed files (`git show --stat`), read when the row is first previewed and kept while the picker is open. Otherwise `vim.ui.select`.
+- Completion offers the same revisions as `:dcmp`. Both sides are read-only.
+
 ## `:dcmp <a> <b>`
 - Direct comparison `<a>` (left / old) → `<b>` (right / new), like `git diff <a> <b>`.
 - `<a>` and `<b>` accept anything git resolves to a commit: branches, remote branches, tags, hashes, `HEAD~3`.
