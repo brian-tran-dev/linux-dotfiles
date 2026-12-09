@@ -241,7 +241,7 @@ function TV:set_tree(tree, cursor_path)
 end
 
 ----------------------------------------------------------------------------------------
--- Sticky ancestor header
+-- Sticky ancestor header: the cursor row's folders as one path line
 ----------------------------------------------------------------------------------------
 
 function TV:close_sticky()
@@ -249,7 +249,7 @@ function TV:close_sticky()
 		api.nvim_win_close(self.sticky_win, true)
 	end
 	self.sticky_win = nil
-	self._sticky_anc = nil
+	self._sticky_segs = nil
 end
 
 --- Keep the list from scrolling past its end: the last row stays at the bottom
@@ -269,6 +269,104 @@ function TV:_clamp_scroll(win, top, height)
 	return vim.fn.line("w0", win)
 end
 
+--- Lay out folder names as a path that wraps after its slashes.
+--- `parts`: { { text, idx } } outermost first (`idx`: the folder node a click maps to).
+--- Returns { lines, hls = per line { { start, end, group } }, segs = per line
+--- { { first_col, last_col, idx } } (display columns, 0-based, end exclusive) }, or nil.
+--- Rows beyond `max_lines` drop the outermost names behind `…/`.
+function M.path_layout(parts, width, max_lines)
+	if #parts == 0 or max_lines < 1 then
+		return nil
+	end
+	local limit = math.max(2, width - 1) -- one column of padding on each side
+	local function layout(from)
+		local out = { lines = {}, hls = {}, segs = {} }
+		local text, w, lh, ls = " ", 1, {}, {}
+		local function flush()
+			out.lines[#out.lines + 1], out.hls[#out.hls + 1], out.segs[#out.segs + 1] = text, lh, ls
+			text, w, lh, ls = " ", 1, {}, {}
+		end
+		local function put(s, group, idx)
+			local sw = api.nvim_strwidth(s)
+			lh[#lh + 1] = { #text, #text + #s, group }
+			if idx then
+				ls[#ls + 1] = { w, w + sw, idx }
+			end
+			text, w = text .. s, w + sw
+		end
+		local units = {}
+		if from > 1 then
+			units[1] = { text = "…", group = "DiffViewDim", idx = parts[from - 1].idx }
+		end
+		for i = from, #parts do
+			units[#units + 1] = { text = parts[i].text, group = "DiffViewStickyPath", idx = parts[i].idx }
+		end
+		for u, unit in ipairs(units) do
+			local slash = u < #units
+			local need = api.nvim_strwidth(unit.text) + (slash and 1 or 0)
+			if w > 1 and w + need > limit then
+				flush()
+			end
+			local s = unit.text
+			-- a name wider than a whole row is cut over several rows
+			while w + api.nvim_strwidth(s) + (slash and 1 or 0) > limit and api.nvim_strwidth(s) > 1 do
+				local take, n = "", 0
+				for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+					local cw = api.nvim_strwidth(ch)
+					if w + api.nvim_strwidth(take) + cw > limit then
+						break
+					end
+					take, n = take .. ch, n + #ch
+				end
+				if n == 0 then
+					break
+				end
+				put(take, unit.group, unit.idx)
+				s = s:sub(n + 1)
+				flush()
+			end
+			put(s, unit.group, unit.idx)
+			if slash then
+				put("/", "DiffViewStickySlash", unit.idx)
+			end
+		end
+		flush()
+		return out
+	end
+	local res
+	for from = 1, #parts do
+		res = layout(from)
+		if #res.lines <= max_lines then
+			return res
+		end
+	end
+	for _, key in ipairs({ "lines", "hls", "segs" }) do
+		res[key] = { unpack(res[key], #res[key] - max_lines + 1) }
+	end
+	return res
+end
+
+--- The header for node `idx` with the window's first row at `top`: its folders as a
+--- path, or nil when the node has no folder scrolled out above `top`.
+function TV:_sticky_layout(idx, top, width, max_lines)
+	local anc = idx and self.tree:ancestors(idx) or {}
+	if #anc == 0 then
+		return nil
+	end
+	local outer = self.row_of[anc[#anc]]
+	if not outer or outer >= top then
+		return nil -- every folder of the row is on screen
+	end
+	local parts = {}
+	for i = #anc, 1, -1 do
+		local a = anc[i]
+		for piece in self.tree.nodes[a].name:gmatch("[^/]+") do -- folder chains (a/b/c) are one node
+			parts[#parts + 1] = { text = util.sanitize(piece), idx = a }
+		end
+	end
+	return M.path_layout(parts, width, max_lines)
+end
+
 function TV:update_sticky()
 	local win = self.win
 	if not (win and api.nvim_win_is_valid(win)) or not self.rows or #self.rows == 0 then
@@ -276,81 +374,56 @@ function TV:update_sticky()
 		return self:close_sticky()
 	end
 	local height = api.nvim_win_get_height(win)
+	local width = api.nvim_win_get_width(win)
+	local count = api.nvim_buf_line_count(self.buf)
 	local top = self:_clamp_scroll(win, vim.fn.line("w0", win), height)
-	local cap = math.floor(height / 2)
+	local max_lines = math.min(self.opts.sticky_max_lines or 3, math.floor(height / 2))
 	-- the view moved down (wheel, CTRL-E, CTRL-D): the cursor follows below the header;
 	-- otherwise the cursor moved up into it (k, gg…): the view scrolls back instead
 	local scrolled_down = self._last_top ~= nil and top > self._last_top
-	self._last_top = top
-	local function hidden_ancestors(k)
-		local idx = self.rows[math.min(#self.rows, top + k)]
-		if not idx then
-			return {}
-		end
-		local out = {}
-		for _, a in ipairs(self.tree:ancestors(idx)) do
-			local r = self.row_of[a]
-			if r and r < top + k then
-				table.insert(out, 1, a) -- outermost first
-			end
-		end
-		return out
-	end
-	local anc = {}
-	local k = 0
-	for _ = 1, 4 do
-		anc = hidden_ancestors(k)
-		if #anc > cap then
-			anc = { unpack(anc, #anc - cap + 1) } -- keep the deepest
-		end
-		if #anc == k then
+	local layout
+	for _ = 1, 8 do
+		local cur = api.nvim_win_get_cursor(win)[1]
+		layout = self:_sticky_layout(self.rows[cur], top, width, max_lines)
+		local h = layout and #layout.lines or 0
+		if cur >= top + h then
 			break
 		end
-		k = #anc
+		if scrolled_down and top + h <= count then
+			api.nvim_win_set_cursor(win, { top + h, 0 })
+		else
+			local view = api.nvim_win_call(win, vim.fn.winsaveview)
+			view.topline = math.max(1, cur - h)
+			api.nvim_win_call(win, function()
+				vim.fn.winrestview(view)
+			end)
+			top = vim.fn.line("w0", win)
+		end
+		layout = nil
 	end
-	if #anc == 0 or cap == 0 then
+	self._last_top = top
+	if not layout then
 		return self:close_sticky()
 	end
-	-- keep the cursor out from under the header
-	local cur = api.nvim_win_get_cursor(win)[1]
-	local below = top + #anc
-	if cur < below and top > 1 and scrolled_down and below <= api.nvim_buf_line_count(self.buf) then
-		api.nvim_win_set_cursor(win, { below, 0 })
-	elseif cur < below and top > 1 and not self._scrolling then
-		self._scrolling = true
-		local view = api.nvim_win_call(win, vim.fn.winsaveview)
-		view.topline = math.max(1, cur - #anc)
-		api.nvim_win_call(win, function()
-			vim.fn.winrestview(view)
-		end)
-		self._scrolling = false
-		return self:update_sticky()
-	end
-	local width = api.nvim_win_get_width(win)
-	local lines, hls = {}, {}
-	for i, a in ipairs(anc) do
-		lines[i], hls[i] = self:row(a, self:width())
-	end
-	self._sticky_anc = anc
+	local lines = layout.lines
+	self._sticky_segs = layout.segs
 	if not (self.sticky_buf and api.nvim_buf_is_valid(self.sticky_buf)) then
 		self.sticky_buf = util.scratch()
 		vim.bo[self.sticky_buf].bufhidden = "hide"
 	end
 	util.set_lines(self.sticky_buf, lines)
 	api.nvim_buf_clear_namespace(self.sticky_buf, sticky_ns, 0, -1)
-	for i, rowhl in ipairs(hls) do
-		local last = i == #lines
+	for i, rowhl in ipairs(layout.hls) do
 		api.nvim_buf_set_extmark(self.sticky_buf, sticky_ns, i - 1, 0, {
 			end_row = i,
 			end_col = 0,
-			hl_group = last and "DiffViewStickySeparator" or "DiffViewSticky",
+			hl_group = i == #lines and "DiffViewStickySeparator" or "DiffViewSticky",
 			hl_eol = true,
 			priority = 50,
 		})
 		for _, h in ipairs(rowhl) do
-			local e = h[2] < 0 and #lines[i] or h[2]
 			pcall(api.nvim_buf_set_extmark, self.sticky_buf, sticky_ns, i - 1, h[1], {
-				end_col = e,
+				end_col = h[2],
 				hl_group = h[3],
 				priority = 60,
 			})
@@ -374,7 +447,28 @@ function TV:update_sticky()
 	else
 		self.sticky_win = api.nvim_open_win(self.sticky_buf, false, cfg)
 		vim.wo[self.sticky_win].winhighlight = "Normal:DiffViewSticky"
+		vim.wo[self.sticky_win].wrap = false
 	end
+end
+
+--- Folder under header row `k` at window column `col` (1-based; nil: the deepest
+--- folder on that row), or nil when the header has no row `k`.
+function TV:_sticky_hit(k, col)
+	local segs = self._sticky_segs and self._sticky_segs[k]
+	if not segs or #segs == 0 then
+		return nil
+	end
+	if not col then
+		return segs[#segs][3]
+	end
+	local c = col - 1
+	local hit = segs[1][3]
+	for _, s in ipairs(segs) do
+		if c >= s[1] then
+			hit = s[3] -- the name under the column, or the last one before it
+		end
+	end
+	return hit
 end
 
 ----------------------------------------------------------------------------------------
@@ -398,20 +492,16 @@ end
 --- Right-click on the tree at buffer line `line` of its window: a folder expands or
 --- collapses where it is (the cursor stays on its row unless that row goes away
 --- inside the collapsed folder), a file opens like `l`. Clicks pass through the
---- sticky header float to the line under it, so its rows map to their folders.
+--- sticky header float to the line under it: a click there maps to the folder name
+--- at window column `col` (1-based; nil: the deepest folder on that header row).
 ---@param line integer
-function TV:click(line)
+---@param col? integer
+function TV:click(line, col)
 	local win = self.win
 	if not (win and api.nvim_win_is_valid(win)) or line < 1 then
 		return
 	end
-	local k = line - vim.fn.line("w0", win) + 1
-	local idx
-	if self._sticky_anc and k >= 1 and k <= #self._sticky_anc then
-		idx = self._sticky_anc[k]
-	else
-		idx = self.rows[line]
-	end
+	local idx = self:_sticky_hit(line - vim.fn.line("w0", win) + 1, col) or self.rows[line]
 	local n = idx and self.tree.nodes[idx]
 	if not n then
 		return
@@ -425,10 +515,12 @@ function TV:click(line)
 		end
 		local view = api.nvim_win_call(win, vim.fn.winsaveview)
 		self:render(keep)
-		-- the rows above stay put: no jump to bring the cursor row into view
-		if self.row_of[keep] then
+		-- the rows above stay put: no jump to bring the cursor row into view (unless
+		-- it is a folder from the header, scrolled out above)
+		local row = self.row_of[keep]
+		if row then
 			api.nvim_win_call(win, function()
-				vim.fn.winrestview({ topline = view.topline })
+				vim.fn.winrestview({ topline = math.min(view.topline, row) })
 			end)
 			self:update_sticky()
 		end

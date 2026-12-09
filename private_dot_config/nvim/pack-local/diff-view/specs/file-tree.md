@@ -25,7 +25,7 @@
 - `<CR>` / `l` / `o` / `<Right>`: on a folder, expand or collapse it; on a file, focus the diff pane.
 - Right-click (any session panel may be focused):
   - On a folder: expand or collapse it. The cursor stays on its row and the main area keeps what it shows, so folders can be opened to look around; only when collapsing hides the cursor's row does the cursor move onto that folder (as with the keyboard). The rows above stay where they are.
-  - On a sticky-header row: that pinned folder expands or collapses (the header float lets clicks through, so the click is mapped from the line under it back to the pinned folder).
+  - On the sticky header: the folder whose name was clicked collapses (a click on a slash or after the last name picks the name before it) and the cursor moves onto it, scrolling it into view. The header float lets clicks through, so the click is mapped from the line and window column under it back to that folder.
   - On a file: like `l` — open it and focus its diff (when it is already shown, just focus it).
   - Quick repeated clicks on the same row arrive as double / triple clicks; each one toggles again.
   - A click is handled with the keys of the window it was made from, so the mapping sits on every session buffer and checks which window was clicked (`getmousepos()`); anywhere outside the tree the right button keeps its normal behaviour (popup menu, `'mousemodel'`), and in insert mode the click leaves insert mode first.
@@ -35,10 +35,12 @@
 - `sa`: expand every folder.
 
 ## Sticky ancestor header
-- When parent folders of the top visible row are scrolled out of view, they are shown in a non-focusable floating window over the top of the tree, one row per ancestor, with the same indentation and icons (like VSCode's sticky scroll).
-- Height is at most half the tree window; the deepest ancestors are kept when it does not fit.
+- Follows the cursor row (not the top row of the window): once one of its folders is scrolled out above the window, a non-focusable floating window over the top of the tree shows all of that row's folders, outermost first, as one path: `src/page/app/customer/pay`. That includes folders still on screen, so the path is always complete. The file itself is not part of it (it is the cursor row).
+- Path text, not tree rows: folder names in `DiffViewStickyPath` (the directory colour), the slashes between them bold in `DiffViewStickySlash` (a different colour). Folder chains shown as one tree row (`src/components/ui/`) are separate names in the path.
+- A path wider than the tree wraps after a slash onto more rows, at most `sticky_max_lines` (default 3) and at most half the tree window; when it still does not fit, the outermost folders are dropped behind `…/` so the folders nearest the file stay. A single name wider than a row is cut over rows.
+- No header while every folder of the cursor row is on screen, or on a top-level row (no folders).
 - The last header row has an underline separator.
-- If the cursor would end up under the header: when the view scrolled down (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`), the cursor moves to the first row below the header; when the cursor moved up into it (`k`, `gg`), the tree scrolls back so the cursor row stays visible. (Scrolling back after a wheel step used to undo the step: with three or more header rows the wheel stopped in the middle of the list.)
+- If the cursor would end up under the header: when the view scrolled down (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`), the cursor moves to the first row below the header; when the cursor moved up into it (`k`, `gg`), the tree scrolls back so the cursor row stays visible. (Scrolling back after a wheel step used to undo the step: the wheel stopped in the middle of the list.)
 - The list does not scroll past its end: the last row stays at the bottom of the window (Neovim would otherwise let the wheel scroll it up to the top).
 - Updated on `WinScrolled` and `CursorMoved` of the tree window, in O(depth).
 - Closed together with the side menu (Ctrl+s, `:close`, or any other way the tree window goes away).

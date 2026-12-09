@@ -12,6 +12,7 @@
 - `flatten_dirs` (`true`) — show single-child folder chains on one row.
 - `icons` (`true`) — file and folder icons from mini.icons.
 - `title_max_lines` (`3`) — rows a panel title may wrap onto in the title strip; longer titles lose their middle (see [layout.md](layout.md)).
+- `sticky_max_lines` (`3`) — rows the tree's sticky folder path may wrap onto (also at most half the tree window); longer paths drop their outermost folders behind `…/` (see [file-tree.md](file-tree.md)).
 - `commit_list_max` (`5000`) — commits listed by `:dsingle` without an argument.
 - `search_max_mb` (`100`) — text `<leader>fg` reads in all (both sides of every file); files after that are skipped (see [search.md](search.md)).
 - `search_max_results` (`5000`) — matching lines `<leader>fg` lists.
@@ -24,7 +25,7 @@
 - Conflicts: `DiffViewOurs` (green), `DiffViewTheirs` (blue), `DiffViewBase` (dimmed), `DiffViewMarker`, `DiffViewActions` (the accept hint line).
 - Tree: `DiffViewStatusStaged` (green), `DiffViewStatusUnstaged` (red), `DiffViewStatusUntracked` (red), `DiffViewStatusConflict`, `DiffViewDir`, `DiffViewOldPath` (dimmed `← old/path`), `DiffViewCount` (`+N −M`).
 - Marks: `DiffViewMarked` (light green background derived from the colour scheme), `DiffViewMarkedPartial`.
-- Sticky header: `DiffViewSticky`, `DiffViewStickySeparator`.
+- Sticky header: `DiffViewSticky` (background), `DiffViewStickySeparator` (last row, underlined), `DiffViewStickyPath` (folder names, link `Directory`), `DiffViewStickySlash` (the slashes: bold, the colour scheme's warning colour).
 - Folder summary bars: `DiffViewBarAdd`, `DiffViewBarDelete`.
 - History list: `DiffViewLogHash`, `DiffViewLogAuthor`, `DiffViewLogDate`, `DiffViewLogBranch`.
 - Copy modal: `DiffViewModalSelected`.

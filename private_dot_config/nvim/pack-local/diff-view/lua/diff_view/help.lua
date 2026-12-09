@@ -25,7 +25,7 @@ local function tree_rows()
 		{ "<leader>j / <leader>k", "next / previous sibling", "on a file: its folder's siblings", keys = { "<leader>j", "<leader>k" } },
 		{ "ca", "collapse every other folder", "keeps this one as it is", keys = { "ca" } },
 		{ "sa", "expand every folder", keys = { "sa" } },
-		{ "y", "copy the path", "relative, absolute, name, name without extension", keys = { "y" } },
+		{ "y", "copy the path", "relative, absolute, name with .ext, name without", keys = { "y" } },
 		{ "mv / md", "mark / unmark as read", "on a folder: every file in it", keys = { "mv", "md" } },
 		{ "ma / mc", "mark every file / clear all marks", keys = { "ma", "mc" } },
 	}

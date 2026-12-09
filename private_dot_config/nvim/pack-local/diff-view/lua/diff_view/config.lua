@@ -14,6 +14,7 @@ M.defaults = {
 	flatten_dirs = true,
 	icons = true,
 	title_max_lines = 3, -- panel titles wrap onto up to this many rows, then shorten in the middle
+	sticky_max_lines = 3, -- the tree's sticky folder path wraps onto up to this many rows
 	commit_list_max = 5000, -- :dsingle without an argument lists at most this many commits
 	search_max_mb = 100, -- <leader>fg reads at most this much text (both sides, all files)
 	search_max_results = 5000, -- <leader>fg lists at most this many matching lines

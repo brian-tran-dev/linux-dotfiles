@@ -8,7 +8,7 @@ Status: implemented (Lua UI, Rust diff engine and branch index with a Lua fallba
 - [commands-keymaps.md](commands-keymaps.md) — every command and key, which are global and which are session-local, how lowercase commands work.
 - [layout.md](layout.md) — the session tab, numbered panels, `<leader>1`–`9`, Ctrl+s side menu, `:dview single|multiple`.
 - [comparisons.md](comparisons.md) — what is compared (working changes, `:dnow`, `:dcmp`, `:dwork`), status letters, renames, untracked files.
-- [file-tree.md](file-tree.md) — the side-menu file tree: rows, keys, sticky ancestor header, folder summary, preview.
+- [file-tree.md](file-tree.md) — the side-menu file tree: rows, keys, sticky folder-path header, folder summary, preview.
 - [copy-path.md](copy-path.md) — `y`: the 2×2 copy-path modal.
 - [search.md](search.md) — `<leader>fg`: live search through both sides of the changed files (added, deleted and unchanged lines).
 - [marks.md](marks.md) — read marks (`mv` `md` `mc` `ma`), highlight, lifetime, auto-clear.

@@ -189,7 +189,7 @@ local function map_common(buf, real)
 				end
 				local pos = vim.fn.getmousepos()
 				if rt and rt.tv then
-					rt.tv:click(pos.line)
+					rt.tv:click(pos.line, pos.wincol)
 				end
 			end, {
 				desc = "diff-view: right-click a folder to expand / collapse it, a file to open it",

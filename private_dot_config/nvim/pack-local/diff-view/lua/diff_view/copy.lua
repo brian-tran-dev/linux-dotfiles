@@ -39,7 +39,7 @@ function M.open(anchor_win, root, rel, is_dir)
 	if is_dir then
 		values[4] = values[3]
 	end
-	local labels = { "Relative path", "Absolute path", "File name", "Name without extension" }
+	local labels = { "Relative", "Absolute", "Name, with .ext", "Name, no .ext" }
 	if is_dir then
 		labels[3], labels[4] = "Folder name", "Folder name"
 	end
@@ -83,17 +83,18 @@ function M.open(anchor_win, root, rel, is_dir)
 		for i = 1, 4 do
 			local row = (i <= 2) and 1 or 4
 			local col_cells = (i % 2 == 1) and 1 or (1 + cell_w + 2)
-			local line = lines[row + 1]
-			local bs = vim.str_byteindex(line, "utf-32", col_cells, false)
-			local text = pad(cell(i))
-			local be = math.min(#line, bs + #text)
-			api.nvim_buf_set_extmark(buf, ns, row - 1, bs, {
-				end_row = row - 1,
-				end_col = math.min(#lines[row], bs + #pad(labels[i])),
+			-- byte offsets per line: a value shortened with "…" (3 bytes, 1 cell) shifts
+			-- its line's bytes, so the label line cannot reuse the value line's offsets
+			local label_line, value_line = lines[row], lines[row + 1]
+			local ls = vim.str_byteindex(label_line, "utf-32", col_cells, false)
+			api.nvim_buf_set_extmark(buf, ns, row - 1, ls, {
+				end_col = math.min(#label_line, ls + #pad(labels[i])),
 				hl_group = "DiffViewDim",
 			})
 			if i == sel then
-				api.nvim_buf_set_extmark(buf, ns, row, bs, { end_col = be, hl_group = "DiffViewModalSelected" })
+				local vs = vim.str_byteindex(value_line, "utf-32", col_cells, false)
+				local ve = math.min(#value_line, vs + #pad(cell(i)))
+				api.nvim_buf_set_extmark(buf, ns, row, vs, { end_col = ve, hl_group = "DiffViewModalSelected" })
 			end
 		end
 		pcall(api.nvim_win_set_cursor, win, { (sel <= 2) and 2 or 5, 0 })

@@ -54,7 +54,7 @@ function M.colors()
 		base = blend(fg, bg, 0.06),
 		marker = blend(fg, bg, 0.14),
 		marked = blend(green, bg, 0.22),
-		sticky = blend(fg, bg, 0.05),
+		sticky = blend(fg, bg, 0.08),
 	}
 end
 
@@ -100,6 +100,8 @@ function M.apply()
 	-- sticky header
 	set("DiffViewSticky", { bg = c.sticky })
 	set("DiffViewStickySeparator", { bg = c.sticky, underline = true, sp = blend(c.fg, c.bg, 0.4) })
+	set("DiffViewStickyPath", { link = "Directory" })
+	set("DiffViewStickySlash", { fg = hex(c.yellow), bold = true })
 	-- folder summary bars
 	set("DiffViewBarAdd", { fg = hex(c.green), bg = hex(c.green) })
 	set("DiffViewBarDelete", { fg = hex(c.red), bg = hex(c.red) })

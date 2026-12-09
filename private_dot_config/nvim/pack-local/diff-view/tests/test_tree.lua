@@ -161,30 +161,125 @@ H.test("tree view keys", function()
 	vim.cmd("silent! only")
 end)
 
-H.test("sticky ancestor header", function()
+--- Header rows as text, and the highlight group over each character class.
+local function sticky_text(tv)
+	if not (tv.sticky_win and api.nvim_win_is_valid(tv.sticky_win)) then
+		return nil
+	end
+	return api.nvim_buf_get_lines(tv.sticky_buf, 0, -1, false)
+end
+
+local function sticky_groups(tv)
+	local ns = api.nvim_get_namespaces().diff_view_tree_sticky
+	local out = {}
+	for _, mk in ipairs(api.nvim_buf_get_extmarks(tv.sticky_buf, ns, 0, -1, { details = true })) do
+		local d = mk[4]
+		if not d.end_row or d.end_row == mk[2] then
+			local line = api.nvim_buf_get_lines(tv.sticky_buf, mk[2], mk[2] + 1, false)[1]
+			out[#out + 1] = { line:sub(mk[3] + 1, d.end_col), d.hl_group }
+		end
+	end
+	return out
+end
+
+local function many_files()
 	local many = {}
 	for i = 1, 60 do
 		many[#many + 1] = f(("pkg/sub/file%02d.lua"):format(i))
 	end
-	many[#many + 1] = f("pkg/other/z.lua")
-	local tv, _, _, win = make_view(many)
+	many[#many + 1] = f("pkg/zed/z.lua")
+	many[#many + 1] = f("top.lua")
+	return many
+end
+
+H.test("sticky header: the cursor row's folders as a path", function()
+	-- rows: 1 pkg/, 2 sub/, 3..62 files, 63 zed/, 64 z.lua, 65 top.lua
+	local tv, _, _, win = make_view(many_files())
 	vim.cmd("resize 12")
-	tv.tree.nodes[1].expanded = true
-	tv:render()
 	api.nvim_win_set_cursor(win, { 30, 0 })
 	vim.fn.winrestview({ topline = 25 })
 	tv:update_sticky()
-	H.check("header shown", tv.sticky_win ~= nil and api.nvim_win_is_valid(tv.sticky_win))
-	local hl = api.nvim_buf_get_lines(tv.sticky_buf, 0, -1, false)
-	H.check("one row for the flattened ancestor chain", #hl >= 1 and hl[1]:find("pkg", 1, true) ~= nil, hl)
-	H.check("height at most half", #hl <= 6)
+	H.check("header shown", sticky_text(tv) ~= nil)
+	H.check("one path row", vim.deep_equal(sticky_text(tv), { " pkg/sub" }), sticky_text(tv))
 	H.check("header not focusable", api.nvim_win_get_config(tv.sticky_win).focusable == false)
-	api.nvim_win_set_cursor(win, { 1, 0 })
+	H.check("names and bold slashes highlighted", vim.deep_equal(sticky_groups(tv), {
+		{ "pkg", "DiffViewStickyPath" },
+		{ "/", "DiffViewStickySlash" },
+		{ "sub", "DiffViewStickyPath" },
+	}), sticky_groups(tv))
+	local slash = api.nvim_get_hl(0, { name = "DiffViewStickySlash", link = false })
+	H.check("slash group is bold", slash.bold == true)
+	-- the cursor's folders, not those of the top row: zed/ is on screen, pkg/ is not
+	local z = tv.tree:find("pkg/zed/z.lua", "file")
+	api.nvim_win_set_cursor(win, { tv.row_of[z], 0 })
+	vim.fn.winrestview({ topline = 58 })
+	tv:update_sticky()
+	H.check("every folder of the cursor row, even one on screen", vim.deep_equal(sticky_text(tv), { " pkg/zed" }), sticky_text(tv))
+	-- a top-level row has no folders: no header, whatever the top row is inside
+	local top = tv.tree:find("top.lua", "file")
+	api.nvim_win_set_cursor(win, { tv.row_of[top], 0 })
+	vim.fn.winrestview({ topline = 58 })
+	tv:update_sticky()
+	H.check("top-level cursor row: no header", sticky_text(tv) == nil, sticky_text(tv))
+	-- every folder on screen: no header
+	api.nvim_win_set_cursor(win, { 5, 0 })
 	vim.fn.winrestview({ topline = 1 })
 	tv:update_sticky()
 	H.check("no header at the top", tv.sticky_win == nil)
+	-- the cursor moved up under the header (k): the view scrolls back instead
+	api.nvim_win_set_cursor(win, { 31, 0 })
+	vim.fn.winrestview({ topline = 30 })
+	tv:update_sticky()
+	api.nvim_win_set_cursor(win, { 30, 0 })
+	tv:update_sticky()
+	H.check("cursor kept below the header", vim.fn.line("w0") == 29 and api.nvim_win_get_cursor(win)[1] == 30 and #sticky_text(tv) == 1, { vim.fn.line("w0"), api.nvim_win_get_cursor(win)[1] })
 	tv:destroy()
 	vim.cmd("silent! only")
+	-- a flattened folder chain is one node but shows as a path of its folders
+	local chain = {}
+	for i = 1, 20 do
+		chain[i] = f(("lib/deep/one/f%02d.lua"):format(i))
+	end
+	local t = tree_mod.build(chain, { flatten_dirs = true })
+	local tv2 = tree_view.new({ root = "/repo", tree = t, opts = vim.tbl_extend("force", config.options, { icons = false }) })
+	vim.cmd("vsplit")
+	local win2 = api.nvim_get_current_win()
+	api.nvim_win_set_width(win2, 35)
+	tv2:set_win(win2)
+	vim.cmd("resize 12")
+	api.nvim_win_set_cursor(win2, { 10, 0 })
+	vim.fn.winrestview({ topline = 5 })
+	tv2:update_sticky()
+	H.check("folder chain as a path", vim.deep_equal(sticky_text(tv2), { " lib/deep/one" }), sticky_text(tv2))
+	tv2:destroy()
+	vim.cmd("silent! only")
+end)
+
+H.test("sticky header: path layout", function()
+	local function parts(...)
+		local out = {}
+		for i, name in ipairs({ ... }) do
+			out[i] = { text = name, idx = i }
+		end
+		return out
+	end
+	local p = parts("src", "page", "app", "customer", "pay")
+	local one = tree_view.path_layout(p, 40, 3)
+	H.check("fits on one row", vim.deep_equal(one.lines, { " src/page/app/customer/pay" }), one.lines)
+	H.check("columns map to folders", vim.deep_equal(one.segs[1][1], { 1, 4, 1 }) and vim.deep_equal(one.segs[1][2], { 4, 5, 1 }) and one.segs[1][#one.segs[1]][3] == 5, one.segs)
+	local wrapped = tree_view.path_layout(p, 14, 3)
+	H.check("wraps after slashes", vim.deep_equal(wrapped.lines, { " src/page/", " app/", " customer/pay" }), wrapped.lines)
+	for _, l in ipairs(wrapped.lines) do
+		H.check("row within the width: " .. l, api.nvim_strwidth(l) <= 13)
+	end
+	local cut = tree_view.path_layout(p, 14, 2)
+	H.check("too many rows: outermost folders drop behind …/", vim.deep_equal(cut.lines, { " …/page/app/", " customer/pay" }), cut.lines)
+	H.check("… maps to the last folder it hides", cut.segs[1][1][3] == 1)
+	local long = tree_view.path_layout(parts("averyveryverylongname", "x"), 10, 3)
+	H.check("a name wider than a row is cut over rows", table.concat(long.lines, "|") == " averyver| yverylon| gname/x", long.lines)
+	H.check("nothing to show", tree_view.path_layout({}, 30, 3) == nil and tree_view.path_layout(p, 30, 0) == nil)
+	local wide = tree_view.path_layout(parts("dossier_été", "日本"), 40, 1)
+	H.check("multibyte names", wide.lines[1] == " dossier_été/日本" and wide.segs[1][3][1] == 13 and wide.segs[1][3][2] == 17, wide)
 end)
 
 H.test("right-click: folders toggle in place, files open, sticky rows", function()
@@ -216,22 +311,29 @@ H.test("right-click: folders toggle in place, files open, sticky rows", function
 	H.check("clicks outside the rows do nothing", #activated == 1 and #opened == 1)
 	tv:destroy()
 	vim.cmd("silent! only")
-	-- sticky header rows: clicks pass through the float to the line under it
-	local many = {}
-	for i = 1, 60 do
-		many[#many + 1] = f(("pkg/sub/file%02d.lua"):format(i))
-	end
-	many[#many + 1] = f("pkg/other/z.lua")
-	tv, _, _, win = make_view(many)
+	-- the sticky header: clicks pass through the float to the line under it and map
+	-- to the folder name at the clicked column
+	tv, _, _, win = make_view(many_files())
 	vim.cmd("resize 12")
-	api.nvim_win_set_cursor(win, { 30, 0 })
-	vim.fn.winrestview({ topline = 25 })
-	tv:update_sticky()
-	H.check("sticky header shown", tv.sticky_win ~= nil and tv._sticky_anc ~= nil and #tv._sticky_anc >= 1)
-	local pinned = tv._sticky_anc[1]
-	local under = tv.rows[25] -- the row hidden under the header's first row
-	tv:click(25)
-	H.check("the pinned folder collapses, not the row under it", tv.tree.nodes[pinned].expanded == false and (under == pinned or tv.tree.nodes[under].kind == "file"))
+	local pkg, sub = tv.tree:find("pkg", "dir"), tv.tree:find("pkg/sub", "dir")
+	local function show()
+		api.nvim_win_set_cursor(win, { 30, 0 })
+		vim.fn.winrestview({ topline = 25 })
+		tv:update_sticky()
+		return sticky_text(tv)
+	end
+	H.check("sticky header shown", vim.deep_equal(show(), { " pkg/sub" }), sticky_text(tv))
+	tv:click(25, 7) -- " pkg/sub": window column 7 is on "sub"
+	H.check("the clicked folder collapses, the cursor moves onto it", tv.tree.nodes[sub].expanded == false and tv:current() == sub, tv:current())
+	H.check("its row is in view", vim.fn.line("w0") <= tv.row_of[sub])
+	tv:click(tv.row_of[sub])
+	show()
+	tv:click(25, 2) -- on "pkg"
+	H.check("the outer folder collapses from its name", tv.tree.nodes[pkg].expanded == false and tv:current() == pkg)
+	tv:click(tv.row_of[pkg])
+	show()
+	tv:click(25, 5) -- on the slash after "pkg": the folder before it
+	H.check("a slash maps to the folder before it", tv.tree.nodes[pkg].expanded == false)
 	tv:destroy()
 	vim.cmd("silent! only")
 end)
@@ -247,7 +349,8 @@ H.test("mouse wheel scrolls the tree to its end under the sticky header", functi
 		local function f(p)
 			return { path = p, status = " M", kind = "working", worktree = false, added = 1, removed = 0, old_sha = "a" .. p, new_sha = "b" .. p }
 		end
-		-- a/ b/ c/ d/ each have two children: four header rows inside d/
+		-- a/ b/ c/ d/ each have two children (not flattened): the header inside d/ is
+		-- one path row, a/b/c/d
 		local files = { f("a/x.lua"), f("a/b/y.lua"), f("a/b/c/z.lua") }
 		for i = 1, 60 do
 			files[#files + 1] = f(("a/b/c/d/file%02d.lua"):format(i))
@@ -278,7 +381,7 @@ H.test("mouse wheel scrolls the tree to its end under the sticky header", functi
 	end
 	local s = snap()
 	H.check("wheel reaches the end of the list", s.top == max_top, { s, max_top = max_top })
-	H.check("header shown with four rows", s.header == 4, s)
+	H.check("header shown: one path row", s.header == 1 and c.lua([[return vim.api.nvim_buf_get_lines(_G.tv.sticky_buf, 0, -1, false)[1] ]]) == " a/b/c/d", s)
 	H.check("cursor kept below the header", not stuck_under and s.cur >= s.top + s.header, s)
 	for _ = 1, 3 do
 		c.wheel("down", 5, 5)
@@ -369,6 +472,23 @@ H.test("copy modal", function()
 	local m2 = copy.open(anchor, "/home/u/repo", "a.txt", false)
 	feed("q")
 	H.check("q closes without copying", not api.nvim_win_is_valid(m2.win) and vim.fn.getreg('"') == "Button.tsx")
+	-- labels, and each label dimmed from its first letter: the left values are long
+	-- enough to be shortened with "…" (3 bytes, 1 cell), which shifts their line's bytes
+	local deep = ("very_long_folder_name/"):rep(5) .. "a_rather_long_component_file_name_here.tsx"
+	local m3 = copy.open(anchor, "/home/u/repo", deep, false)
+	local lines = api.nvim_buf_get_lines(m3.buf, 0, -1, false)
+	H.check("left values shortened", lines[2]:find("…", 1, true) ~= nil and lines[5]:find("…", 1, true) ~= nil, lines)
+	local ns = api.nvim_get_namespaces().diff_view_copy
+	local label_cells = {}
+	for _, mk in ipairs(api.nvim_buf_get_extmarks(m3.buf, ns, 0, -1, { details = true })) do
+		if mk[4].hl_group == "DiffViewDim" then
+			local line = lines[mk[2] + 1]
+			label_cells[#label_cells + 1] = vim.trim(line:sub(mk[3] + 1, mk[4].end_col))
+		end
+	end
+	table.sort(label_cells)
+	H.check("labels dimmed whole", vim.deep_equal(label_cells, { "Absolute", "Name, no .ext", "Name, with .ext", "Relative" }), label_cells)
+	m3.close()
 end)
 
 H.finish("tree")

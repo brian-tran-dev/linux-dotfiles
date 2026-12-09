@@ -2,11 +2,12 @@
 
 ## Modal
 - `y` on a tree row opens a small floating window centred over the tree, titled "Copy path".
-- Four choices in a 2×2 grid, each showing the value it would copy:
-  - top-left: relative path from the repository root (`src/components/Button.tsx`)
-  - top-right: absolute path (`/home/…/src/components/Button.tsx`)
-  - bottom-left: file name with extension (`Button.tsx`)
-  - bottom-right: file name without extension (`Button`)
+- Four choices in a 2×2 grid, each a dimmed label over the value it would copy:
+  - top-left, "Relative": relative path from the repository root (`src/components/Button.tsx`)
+  - top-right, "Absolute": absolute path (`/home/…/src/components/Button.tsx`)
+  - bottom-left, "Name, with .ext": file name with extension (`Button.tsx`)
+  - bottom-right, "Name, no .ext": file name without extension (`Button`)
+- Folders label both bottom cells "Folder name".
 - The selected cell is highlighted (`DiffViewModalSelected`); the top-left cell is selected first.
 - Long values are shortened in the middle with `…` for display; the full value is copied.
 
