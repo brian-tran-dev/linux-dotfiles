@@ -290,17 +290,21 @@ end
 -- Main area: closing and showing panes/views
 ----------------------------------------------------------------------------------------
 
+-- The main-area pane that holds the cursor line: the result pane of the three-pane
+-- conflict view, else the last (new side) pane.
+local function primary_pane()
+	local panes = rt.layout:panes()
+	if rt.view_kind == "conflict" and #panes >= 3 then
+		return panes[2]
+	end
+	return panes[#panes]
+end
+
 local function focus_main()
 	if not rt then
 		return
 	end
-	local panes = rt.layout:panes()
-	local target
-	if rt.view_kind == "conflict" and #panes >= 3 then
-		target = panes[2]
-	else
-		target = panes[#panes]
-	end
+	local target = primary_pane()
 	if target and api.nvim_win_is_valid(target) then
 		api.nvim_set_current_win(target)
 	end
@@ -428,6 +432,101 @@ end)
 -- Opening a file entry
 ----------------------------------------------------------------------------------------
 
+----------------------------------------------------------------------------------------
+-- Where the diff was when the session was hidden (sessions.md "Kept while hidden")
+----------------------------------------------------------------------------------------
+
+-- Text of the shown file's new side, for following the cursor line when the file
+-- changes while hidden. Commit history (log) is immutable: nothing to keep.
+local function new_side_text(entry)
+	if not entry or entry.deleted or state.kind == "log" then
+		return nil
+	end
+	local lines
+	if entry.worktree or state.kind == "conflict" then
+		local buf = vim.fn.bufnr(rt.root .. "/" .. entry.path)
+		if buf > 0 and api.nvim_buf_is_loaded(buf) then
+			lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+		end
+	elseif entry.new_sha then
+		local text = cache_get(entry.new_sha)
+		lines = text and util.split_lines(text)
+	end
+	return lines and table.concat(lines, "\n") or nil
+end
+
+-- The diff's cursor line, its screen row, the focused pane (nil: focus was not in the
+-- main area) and the file's text. Read through the session tab's windows, so it also
+-- works from another tab.
+local function capture_pos()
+	if not (rt and rt.view and rt.entry and rt.layout:valid()) then
+		return nil
+	end
+	local ok, line = pcall(rt.view.cursor_line, rt.view)
+	if not ok or not line then
+		return nil
+	end
+	local cur = api.nvim_tabpage_get_win(rt.layout.tab)
+	local panes = rt.layout:panes()
+	local pane
+	for i, w in ipairs(panes) do
+		if w == cur then
+			pane = i
+		end
+	end
+	local w = pane and cur or primary_pane()
+	return {
+		restore = true,
+		path = rt.entry.path,
+		hash = state.kind == "log" and state.log_cursor or nil,
+		line = line,
+		text = new_side_text(rt.entry),
+		winline = w and api.nvim_win_is_valid(w) and api.nvim_win_call(w, vim.fn.winline) or nil,
+		pane = pane,
+	}
+end
+
+-- Put a restored view back: the cursor line, followed through the changes when the
+-- file's text differs from the kept one (`now`: its lines as shown now), the same
+-- screen row, focus on the pane that had it.
+local function restore_pos(view, pos, now)
+	local line = pos.line
+	if pos.text and now and table.concat(now, "\n") ~= pos.text then
+		local before = pos.text == "" and {} or vim.split(pos.text, "\n", { plain = true })
+		line = require("diff_view.engine").follow_line(before, now, line)
+	end
+	pcall(view.set_cursor_line, view, line)
+	local panes = rt.layout:panes()
+	local w = pos.pane and panes[pos.pane] or primary_pane()
+	if not (w and api.nvim_win_is_valid(w)) then
+		return
+	end
+	if pos.pane then
+		api.nvim_set_current_win(w)
+	end
+	if pos.winline then
+		api.nvim_win_call(w, function()
+			local row = api.nvim_win_get_cursor(w)[1]
+			for _ = 1, 3 do
+				local d = vim.fn.winline() - pos.winline
+				if d == 0 then
+					break
+				end
+				local v = vim.fn.winsaveview()
+				vim.cmd(("normal! %d%s"):format(math.abs(d), d > 0 and "\5" or "\25"))
+				-- no progress, or the scroll would move the cursor off its line: stop
+				if api.nvim_win_get_cursor(w)[1] ~= row then
+					vim.fn.winrestview(v)
+					break
+				end
+				if vim.deep_equal(v, vim.fn.winsaveview()) then
+					break
+				end
+			end
+		end)
+	end
+end
+
 local function open_diff_view(entry, old, new, cursor)
 	close_view()
 	local mode = state.view_mode
@@ -469,7 +568,11 @@ local function open_diff_view(entry, old, new, cursor)
 	apply_pane_options()
 	set_winbars(entry)
 	map_view_keys(view, "diff")
-	if type(cursor) == "table" then
+	if type(cursor) == "table" and cursor.restore then
+		local now = new and (new.buf and api.nvim_buf_get_lines(new.buf, 0, -1, false) or new.lines)
+		restore_pos(view, cursor, now)
+		return
+	elseif type(cursor) == "table" then
 		-- a search match: focus first, an old line of an editable file opens the
 		-- deleted-lines overlay, which needs its pane to be the current window
 		maybe_focus()
@@ -673,7 +776,9 @@ function M.open_conflict(entry, cursor)
 	apply_pane_options()
 	set_winbars(entry)
 	map_view_keys(view, "conflict")
-	if cursor then
+	if type(cursor) == "table" and cursor.restore then
+		restore_pos(view, cursor, api.nvim_buf_get_lines(buf, 0, -1, false))
+	elseif cursor then
 		pcall(view.set_cursor_line, view, cursor)
 	else
 		local panes = rt.layout:panes()
@@ -1225,8 +1330,10 @@ local function apply_files(files, initial)
 		return
 	end
 	if initial then
-		select_node(idx, state.main_cursor)
-		state.main_cursor = nil
+		-- the kept diff line belongs to that file only (it may be gone now)
+		local pos = state.main_pos
+		state.main_pos = nil
+		select_node(idx, pos and pos.path == n.path and pos or nil)
 		return
 	end
 	-- refresh: reopen only when the selection changed in a way the view can't follow
@@ -1472,7 +1579,10 @@ local function on_log_select(commit)
 		added_file = parent == nil,
 		commit = commit,
 	}
-	M.open_entry(entry, nil)
+	-- the first selection after a restore: the diff line kept for that commit
+	local pos = rt.restore_pos
+	rt.restore_pos = nil
+	M.open_entry(entry, pos and pos.hash == commit.hash and pos or nil)
 end
 
 local function show()
@@ -1486,6 +1596,8 @@ local function show()
 
 	local side_win
 	if state.kind == "log" then
+		rt.restore_pos = state.main_pos
+		state.main_pos = nil
 		rt.log_buf = util.scratch("History")
 		vim.bo[rt.log_buf].bufhidden = "hide"
 		side_win = rt.layout:open_side(rt.log_buf, false)
@@ -1573,6 +1685,16 @@ local function show()
 			end
 		end,
 	})
+	-- leaving the session tab (also on the way to closing it): remember where the diff
+	-- was, since a closed tab's windows can no longer be read
+	api.nvim_create_autocmd("TabLeave", {
+		group = rt.group,
+		callback = function()
+			if rt and not rt.closing and api.nvim_get_current_tabpage() == rt.layout.tab then
+				rt.left_pos = capture_pos()
+			end
+		end,
+	})
 	api.nvim_create_autocmd("TabClosed", {
 		group = rt.group,
 		callback = function()
@@ -1622,10 +1744,8 @@ local function save_state()
 		local ok, st = pcall(rt.log.state, rt.log)
 		state.log_state = ok and st or nil
 	end
-	if rt.view then
-		local ok, line = pcall(rt.view.cursor_line, rt.view)
-		state.main_cursor = ok and line or nil
-	end
+	-- closing the session tab: its windows are gone, use what leaving it recorded
+	state.main_pos = capture_pos() or (not rt.layout:valid() and rt.left_pos) or nil
 	state.side_open = rt.layout:side_open()
 	remember_side_view()
 	state.side_view = rt.side_view

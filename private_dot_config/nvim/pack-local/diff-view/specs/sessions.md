@@ -13,12 +13,15 @@
 ## `:diffToggle` — hide / restore
 - With a session shown: hides it. The session tab closes, you return to the tab you came from, and every session command and key is removed (including those attached to real file buffers).
 - With a session hidden: restores it exactly as left, in a new tab, then refreshes the file list (files may have changed meanwhile).
+  - The diff comes back on the same file and line, at the same screen row, with focus where it was (the diff pane you were in, or the side menu). In `:diffLog` that is the same commit and line.
+  - The file changed meanwhile (edited and saved in another tab, conflicts resolved, `:dnow` after a new commit): the line is followed through the changes, diffing the file as it was at hide against it now (the same engine as the diff, [diff-engine.md](diff-engine.md) "Following a line"). Lines added or removed above it shift it; when the line itself was edited, the cursor goes to its new version; when it was deleted, to the line after it.
+  - The file is no longer in the list: its nearest neighbour opens as usual, at its first change.
   - The side menu comes back open or closed as it was. Hiding deletes the tree buffer, which closes its window: that close is not taken as you closing the menu.
   - With the side menu closed, the item restored is the one the main area showed (there is no tree cursor to read then).
 - With no session in memory (fresh start or after `:dend`): shows the notification "No diff session".
-- Kept while hidden (small, in memory): session kind, comparison (working changes / `:dnow` / `:dcmp a b` / log file), view mode, side menu open or closed, expanded folders, current file or commit, cursor and scroll positions, marks.
-- Dropped while hidden to free memory: file contents, computed diffs, highlight caches, the `git cat-file` process. They are recomputed on restore.
-- Closing the session tab yourself (`:tabclose`, `:q` on its last window) counts as `:diffToggle` (hide), not `:dend`.
+- Kept while hidden (in memory): session kind, comparison (working changes / `:dnow` / `:dcmp a b` / log file), view mode, side menu open or closed, expanded folders, current file or commit, cursor and scroll positions, the diff's cursor line, screen row and focused pane, marks. Also the shown file's text (new side, one file, not in `:diffLog` whose commits never change), only to follow the cursor line on restore; dropped once restored.
+- Dropped while hidden to free memory: every other file content, computed diffs, highlight caches, the `git cat-file` process. They are recomputed on restore.
+- Closing the session tab yourself (`:tabclose`, `:q` on its last window) counts as `:diffToggle` (hide), not `:dend`. The diff's position is read when you leave the tab, since a closed tab's windows can't be read.
 
 ## `:dend` — end
 - Closes the session tab and forgets everything, including marks.

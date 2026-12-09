@@ -404,6 +404,59 @@ H.test("word_diff_max_lines and max_cost options", function()
 	H.check("tiny max_cost still valid", ok)
 end)
 
+H.test("follow_line: a line followed through edits (both backends)", function()
+	local base = {}
+	for i = 1, 40 do
+		base[i] = "line number " .. i
+	end
+	local function edit(fn)
+		local t = vim.deepcopy(base)
+		fn(t)
+		return t
+	end
+	for _, name in ipairs({ "rust", "lua" }) do
+		with_backend(name, function()
+			local f = engine.follow_line
+			local tag = name .. ": "
+			H.check(tag .. "same text: same line", f(base, base, 20) == 20)
+			local ins = edit(function(t)
+				for k = 1, 5 do
+					table.insert(t, 1, "new " .. k)
+				end
+			end)
+			H.check(tag .. "5 lines added above: +5", f(base, ins, 20) == 25, f(base, ins, 20))
+			H.check(tag .. "added below: unchanged", f(base, edit(function(t)
+				table.insert(t, 30, "below")
+			end), 20) == 20)
+			H.check(tag .. "3 lines deleted above: -3", f(base, edit(function(t)
+				table.remove(t, 5)
+				table.remove(t, 5)
+				table.remove(t, 5)
+			end), 20) == 17)
+			-- the line itself edited, with a new line put before it in the same block: the
+			-- edited version (paired), not the block's first line
+			local ed = edit(function(t)
+				t[20] = "line number 20 and more"
+				table.insert(t, 20, "zzz qqq completely different")
+			end)
+			H.check(tag .. "edited line: its new version", f(base, ed, 20) == 21, f(base, ed, 20))
+			local del = edit(function(t)
+				table.remove(t, 20)
+				table.remove(t, 20)
+			end)
+			H.check(tag .. "deleted line: the line after the deletion", del[f(base, del, 20)] == "line number 22", f(base, del, 20))
+			local tail = edit(function(t)
+				for _ = 36, 40 do
+					table.remove(t)
+				end
+			end)
+			H.check(tag .. "deleted at the end: the last line", f(base, tail, 38) == 35, f(base, tail, 38))
+			H.check(tag .. "everything deleted: line 1", f(base, {}, 20) == 1)
+			H.check(tag .. "from an empty file: line 1", f({}, base, 1) == 1)
+		end)
+	end
+end)
+
 H.test("lua reference helpers", function()
 	H.check("score identical", luab.score({ 1, 2 }, { 1, 2 }) == 1000)
 	H.check("score empty", luab.score({}, {}) == 1000)

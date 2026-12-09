@@ -7,6 +7,7 @@
 
 ## Lua tests
 - Sessions: start, replace, `:diffToggle` hide/restore (state and marks kept), "No diff session", `:dend` (everything gone, commands and keys removed from every buffer, including real file buffers and shadowed mappings restored).
+- Restore (`test_restore.lua`): `:diffToggle` brings the diff back on the same file, line, screen row and focused pane (single view, multiple view left and right pane, the side menu); the line followed through edits saved while hidden (lines added above, the line itself edited → its new version, the line deleted → the line after it); closing the session tab keeps the position; a file no longer listed → the next file at its first change; `:dnow` after a new commit (committed side followed); `:diffLog` (same commit and line); `:diffConflict` (line followed after resolving a block above it).
 - Commands: abbreviations expand only as the whole command; `:dcmp` completion; local commands missing outside a session; a revision starting with `-` refused.
 - Async replies: a file list answered after its session ended is not applied to the next session.
 - `:diffCommit now|work`: `now` starts on `HEAD` against its parent (HEAD's files, title), `work` on the working changes; both complete; another argument shows the usage line.
@@ -32,6 +33,7 @@
 ## Equality tests (Rust == Lua)
 - Line diff, pairing and word ranges on real files from this config and 3,000 random edit rounds: both backends must produce valid diffs (applying them turns old into new), and the Rust diff's changed-line count must stay within 5% of `vim.diff` (histogram) on the same input.
 - Hand-written cases (moved blocks, blank-line boundaries, renamed identifiers, one-character edits, UTF-8 text) have expected outputs that the Rust engine must match exactly; the Lua fallback may group lines differently.
+- Following a line (`follow_line`), on both backends: same text, lines added above / below, lines deleted above, the line edited with a new line before it (its new version), the line deleted (the line after it), deleted at the end (the last line), everything deleted, an empty old text.
 - Branch index: Rust bitset results equal `git for-each-ref --contains` for every commit in generated histories with merges.
 
 ## Rust tests

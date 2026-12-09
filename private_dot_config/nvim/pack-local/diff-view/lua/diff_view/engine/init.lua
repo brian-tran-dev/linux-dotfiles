@@ -201,4 +201,43 @@ function M.diff_lines(old_lines, new_lines, opts)
 	return luab.diff_lines(old_lines, new_lines, o)
 end
 
+--- Where line `lnum` of `old_lines` went in `new_lines`: shifted by the lines added and
+--- removed above it; inside a changed block, the line it pairs with (edited in place),
+--- else the line at the same place in the block (the line after it when the block was
+--- only deleted). Clamped to the new lines.
+---@param old_lines string[]
+---@param new_lines string[]
+---@param lnum integer
+---@return integer
+function M.follow_line(old_lines, new_lines, lnum)
+	local n = #new_lines
+	local function clamp(x)
+		return math.max(1, math.min(x, math.max(n, 1)))
+	end
+	if #old_lines == 0 then
+		return 1 -- no line to follow
+	end
+	local res = M.diff_lines(old_lines, new_lines)
+	local shift = 0
+	for hi, h in ipairs(res.hunks) do
+		local os_, oc, ns, nc = h[1], h[2], h[3], h[4]
+		-- a side with no lines sits after line `start`
+		local ofirst = oc > 0 and os_ or os_ + 1
+		local nfirst = nc > 0 and ns or ns + 1
+		if lnum < ofirst then
+			break
+		end
+		if lnum < ofirst + oc then
+			for _, p in ipairs(res.pairs[hi] or {}) do
+				if p[1] == lnum then
+					return clamp(p[2])
+				end
+			end
+			return clamp(nfirst + math.floor((lnum - ofirst) * nc / oc))
+		end
+		shift = (nfirst + nc) - (ofirst + oc)
+	end
+	return clamp(lnum + shift)
+end
+
 return M
