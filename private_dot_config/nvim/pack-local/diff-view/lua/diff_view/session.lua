@@ -171,6 +171,9 @@ local function map_common(buf, real)
 		keys.map(buf, "n", "<leader>ff", function()
 			M.find_file()
 		end, { desc = "Find changed file", check = check })
+		keys.map(buf, "n", "<leader>fg", function()
+			M.grep()
+		end, { desc = "Grep the changed files (old and new text)", check = check })
 	end
 	keys.map(buf, "n", "<leader>/", function()
 		M.help()
@@ -464,7 +467,13 @@ local function open_diff_view(entry, old, new, cursor)
 	apply_pane_options()
 	set_winbars(entry)
 	map_view_keys(view, "diff")
-	if cursor then
+	if type(cursor) == "table" then
+		-- a search match: focus first, an old line of an editable file opens the
+		-- deleted-lines overlay, which needs its pane to be the current window
+		maybe_focus()
+		pcall(view.goto_match, view, cursor)
+		return
+	elseif cursor then
 		pcall(view.set_cursor_line, view, cursor)
 	else
 		local panes = rt.layout:panes()
@@ -817,6 +826,290 @@ function M.find_file()
 		if f then
 			choose(f.path)
 		end
+	end)
+end
+
+----------------------------------------------------------------------------------------
+-- <leader>fg: search the text of the listed files, old and new (commit sessions)
+----------------------------------------------------------------------------------------
+
+--- Show search match `m` ({ path, side = "old"|"new", lnum, col }) and focus it.
+local function open_match(m)
+	if not (rt and rt.tree and rt.tv) then
+		return
+	end
+	local idx = rt.tree:find(m.path, "file")
+	if not idx then
+		return
+	end
+	rt.tv:goto_node(idx)
+	rt.focus_token = seq + 1 -- the open below takes the next token
+	select_node(idx, { side = m.side, lnum = m.lnum, col = m.col })
+	if rt and rt.focus_token and rt.token < rt.focus_token then
+		rt.focus_token = nil
+	end
+end
+
+--- Both sides of every file in `files`, lined up for searching, in the same order:
+--- cb({ { path, old_path, ft, rows } }, skipped). Binary, submodule and oversized
+--- files are skipped, and loading stops at `search_max_mb` in all. Unsaved edits of
+--- working-tree files are searched (their buffer), as the main area shows them.
+local function load_search_files(files, cb)
+	local o = opts()
+	local max = o.max_file_mb * 1024 * 1024
+	local budget = o.search_max_mb * 1024 * 1024
+	local engine = require("diff_view.engine")
+	local search = require("diff_view.search")
+	local root, catfile = rt.root, rt.catfile
+	local loaded, used, skipped = {}, 0, 0
+	local pending, finished = 1, false
+	local function finish()
+		pending = pending - 1
+		if pending == 0 and not finished then
+			finished = true
+			local out = {}
+			for i = 1, #files do
+				out[#out + 1] = loaded[i]
+			end
+			cb(out, skipped)
+		end
+	end
+	local function blob(spec, id, done)
+		if not spec then
+			return done(nil)
+		end
+		local hit = id and cache_get(id)
+		if hit then
+			return done(hit)
+		end
+		catfile:get(spec, done)
+	end
+	local function add(i, f, old_text, new_text, new_lines, new_size)
+		new_size = new_size or (new_text and #new_text or 0)
+		local old_size = old_text and #old_text or 0
+		if has_nul(old_text) or has_nul(new_text) or old_size > max or new_size > max or used + old_size + new_size > budget then
+			skipped = skipped + 1
+			return
+		end
+		used = used + old_size + new_size
+		local old_lines = old_text and util.split_lines(old_text) or {}
+		new_lines = new_lines or (new_text and util.split_lines(new_text)) or {}
+		local res = engine.diff_lines(old_lines, new_lines, { max_cost = o.max_cost, word_diff_max_lines = 0 })
+		loaded[i] = {
+			path = f.path,
+			old_path = f.old_path,
+			ft = util.filetype(f.path, #new_lines > 0 and new_lines or old_lines) or "",
+			rows = search.rows(old_lines, new_lines, res.hunks or {}),
+		}
+	end
+	for i, f in ipairs(files) do
+		if f.binary or f.submodule then
+			skipped = skipped + 1
+		else
+			pending = pending + 1
+			blob(f.old_ref, f.old_sha, function(old_text)
+				local ok = pcall(function()
+					if not rt or rt.root ~= root then
+						return
+					end
+					if not f.worktree then
+						pending = pending + 1
+						blob(f.new_ref, f.new_sha, function(new_text)
+							if rt and rt.root == root then
+								pcall(add, i, f, old_text, new_text)
+							end
+							finish()
+						end)
+						return
+					end
+					local abs = root .. "/" .. f.path
+					local buf = vim.fn.bufnr(abs)
+					if f.deleted then
+						add(i, f, old_text, nil)
+					elseif buf > 0 and api.nvim_buf_is_loaded(buf) then
+						local n = api.nvim_buf_line_count(buf)
+						add(i, f, old_text, nil, api.nvim_buf_get_lines(buf, 0, -1, false), api.nvim_buf_get_offset(buf, n))
+					else
+						local st = uv.fs_stat(abs)
+						if not st or st.type ~= "file" then
+							add(i, f, old_text, nil)
+						elseif st.size > max then
+							skipped = skipped + 1
+						else
+							local fh = io.open(abs, "rb")
+							local text = fh and fh:read("*a") or ""
+							if fh then
+								fh:close()
+							end
+							add(i, f, old_text, text)
+						end
+					end
+				end)
+				if not ok then
+					skipped = skipped + 1
+				end
+				finish()
+			end)
+		end
+	end
+	finish()
+end
+
+local MARK = { [0] = { " ", "Normal" }, [1] = { "−", "DiffViewCountDelete" }, [2] = { "+", "DiffViewCountAdd" } }
+
+--- Picker items for the search matches.
+local function search_items(files, matches, root)
+	local items = {}
+	for i, m in ipairs(matches) do
+		local f = files[m.fi]
+		local path = m.side == 1 and f.old_path or f.path
+		local line = f.rows.lines[m.row]
+		items[i] = {
+			text = path .. ":" .. line,
+			file = path,
+			cwd = root,
+			pos = { m.lnum, m.col },
+			line = line,
+			positions = m.positions,
+			dv_fi = m.fi,
+			dv_row = m.row,
+			dv_side = m.side,
+			dv_match = { path = f.path, side = m.side == 1 and "old" or "new", lnum = m.lnum, col = m.col },
+		}
+	end
+	return items
+end
+
+--- `<leader>fg` in a commit session: live search through the text of the files in
+--- the tree, old and new, so a match can be an added, a deleted or an unchanged line.
+--- Uses the snacks.nvim picker when it is installed, otherwise vim.ui.input + select.
+function M.grep()
+	if not (rt and rt.tree and state.kind == "commit") then
+		return
+	end
+	local files = {}
+	for _, k in ipairs(rt.tree:file_nodes()) do
+		files[#files + 1] = rt.tree.nodes[k].file
+	end
+	if #files == 0 then
+		return util.notify("No changes")
+	end
+	local root = rt.root
+	local search = require("diff_view.search")
+	local max_results = opts().search_max_results
+	local slow = vim.defer_fn(function()
+		util.notify(("Reading %d files to search…"):format(#files))
+	end, 400)
+	load_search_files(files, function(sfiles, skipped)
+		pcall(function()
+			slow:stop()
+			slow:close()
+		end)
+		if not rt or rt.root ~= root then
+			return
+		end
+		local function choose(m)
+			vim.schedule(function()
+				if rt and rt.root == root then
+					open_match(m)
+				end
+			end)
+		end
+		local title = ("Grep %d changed file%s"):format(#sfiles, #sfiles == 1 and "" or "s")
+			.. (skipped > 0 and (" (%d skipped)"):format(skipped) or "")
+		local ok, snacks = pcall(require, "snacks")
+		if ok and type(snacks) == "table" and snacks.picker and snacks.picker.pick then
+			local hl = snacks.picker.highlight
+			snacks.picker.pick({
+				title = title,
+				live = true,
+				supports_live = true,
+				regex = true,
+				show_empty = true,
+				cwd = root,
+				finder = function(o, ctx)
+					local q = ctx.filter.search
+					if q == "" then
+						return {}
+					end
+					local matches = search.find(sfiles, search.pattern(q, o.regex ~= false), max_results)
+					return matches and search_items(sfiles, matches, root) or {}
+				end,
+				format = function(item, picker)
+					local mark = MARK[item.dv_side]
+					local ret = { { mark[1], mark[2] }, { " ", virtual = true } }
+					vim.list_extend(ret, snacks.picker.format.filename(item, picker))
+					if item.positions then
+						hl.matches(ret, item.positions, hl.offset(ret))
+					end
+					hl.format(item, item.line, ret)
+					return ret
+				end,
+				-- the file as the single view shows it: deleted and added lines in place
+				preview = function(ctx)
+					local item = ctx.item
+					local f = sfiles[item.dv_fi]
+					ctx.preview:reset()
+					ctx.preview:set_lines(f.rows.lines)
+					ctx.preview:highlight({ ft = f.ft ~= "" and f.ft or nil, file = f.path })
+					-- row numbers would not be line numbers here: a −/+ sign instead
+					ctx.preview:wo({ number = false, relativenumber = false, signcolumn = "yes:1", cursorline = true })
+					local ns = ctx.preview:ns()
+					for r, s in ipairs(f.rows.side) do
+						if s ~= 0 then
+							pcall(api.nvim_buf_set_extmark, ctx.buf, ns, r - 1, 0, {
+								line_hl_group = s == 1 and "DiffViewDelete" or "DiffViewAdd",
+								sign_text = MARK[s][1],
+								sign_hl_group = MARK[s][2],
+								priority = 50,
+							})
+						end
+					end
+					for _, p in ipairs(item.positions or {}) do
+						pcall(api.nvim_buf_set_extmark, ctx.buf, ns, item.dv_row - 1, p - 1, {
+							end_col = p,
+							hl_group = "SnacksPickerSearch",
+							priority = 200,
+						})
+					end
+					pcall(api.nvim_win_set_cursor, ctx.win, { item.dv_row, item.pos[2] })
+					api.nvim_win_call(ctx.win, function()
+						vim.cmd("normal! zz")
+					end)
+					local where = item.dv_side == 1 and "deleted, old line " or (item.dv_side == 2 and "added, line " or "line ")
+					ctx.preview:set_title(util.sanitize(item.file) .. "  ·  " .. where .. item.pos[1])
+				end,
+				confirm = function(picker, item)
+					picker:close()
+					if item then
+						choose(item.dv_match)
+					end
+				end,
+			})
+			return
+		end
+		vim.ui.input({ prompt = title .. ": " }, function(q)
+			if not q or q == "" then
+				return
+			end
+			local matches, err = search.find(sfiles, search.pattern(q, true), max_results)
+			if not matches then
+				return util.notify("Invalid pattern: " .. util.sanitize(err or q), vim.log.levels.WARN)
+			end
+			if #matches == 0 then
+				return util.notify("No matches")
+			end
+			vim.ui.select(search_items(sfiles, matches, root), {
+				prompt = "Matches",
+				format_item = function(it)
+					return util.sanitize(("%s %s:%d: %s"):format(MARK[it.dv_side][1], it.file, it.pos[1], it.line))
+				end,
+			}, function(it)
+				if it then
+					choose(it.dv_match)
+				end
+			end)
+		end)
 	end)
 end
 

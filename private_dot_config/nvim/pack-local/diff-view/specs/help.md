@@ -12,7 +12,7 @@
 
 ## Content
 - **Keybinds** first, in groups. The group of the panel the cursor is in comes first, marked "(this panel)" (from a diff pane in the single view, its deleted-lines keys come right after it), then "Every panel", then the other groups of this session:
-  - Every panel: `<C-s>`, `<leader>1 … <leader>9` (hint: this session's panel numbers and names, e.g. `1 Files · 2 old · 3 new`), `<leader>ff` (`:diffCommit` only), `<leader>/`.
+  - Every panel: `<C-s>`, `<leader>1 … <leader>9` (hint: this session's panel numbers and names, e.g. `1 Files · 2 old · 3 new`), `<leader>ff` and `<leader>fg` (`:diffCommit` only), `<leader>/`.
   - File tree (`:diffCommit`, `:diffConflict`), History list (`:diffLog`), Diff panes (`:diffCommit`, `:diffLog`), Conflict panes (`:diffConflict`).
   - Deleted lines: only in the single view when the pane holds your real file (`:diffCommit` working changes).
 - **Commands** below: "This session" (`:dview` with the current mode, `:dinfo`, `:dnow` / `:dsingle` / `:dcmp` / `:dwork` in `:diffCommit`, `:dend`), then "Any time" (`:diffToggle`, `:diffCommit`, `:diffConflict`, `:diffLog`, `:DiffViewInfo`, `:DiffViewBuild`).

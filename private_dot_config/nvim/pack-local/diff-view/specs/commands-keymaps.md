@@ -28,6 +28,7 @@
 - `<leader>1`–`<leader>9` — focus panel N (numbers shown in each panel's winbar, see [layout.md](layout.md)); `<leader>1` also opens the side menu when it is hidden. No bare digit is mapped, so counts keep working everywhere.
 - `<leader>/` — help modal: the keys that work here (this panel's first), then the available commands with hints; see [help.md](help.md).
 - `<leader>ff` (`:diffCommit` only) — fuzzy-find among the files listed in the tree, nothing else. Picking one shows its diff, moves the tree cursor onto it (opening its folders) and focuses the diff pane; works with the side menu hidden too. Uses the snacks.nvim picker when installed (status letters, file icon, a preview of the working-tree file; other comparisons preview a short summary), otherwise `vim.ui.select`. In conflict and history sessions, and outside session windows, `<leader>ff` stays your normal file finder.
+- `<leader>fg` (`:diffCommit` only) — live search through the text of the files listed in the tree, old and new side, so matches come from added, deleted and unchanged lines; regex by default, `<a-r>` for plain text, smart case. Picking a match shows it with the cursor on it (a deleted line of your editable file opens the deleted-lines overlay; in the multiple view the old pane). See [search.md](search.md). Elsewhere `<leader>fg` stays your normal grep.
 
 ## Side menu — file tree (`:diffCommit`, `:diffConflict`)
 - `j` / `k`, `<Down>` / `<Up>` — move; the main area previews the file, or shows a folder summary on a folder.

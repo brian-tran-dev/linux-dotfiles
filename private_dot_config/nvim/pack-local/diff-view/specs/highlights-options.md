@@ -13,6 +13,8 @@
 - `icons` (`true`) — file and folder icons from mini.icons.
 - `title_max_lines` (`3`) — rows a panel title may wrap onto in the title strip; longer titles lose their middle (see [layout.md](layout.md)).
 - `commit_list_max` (`5000`) — commits listed by `:dsingle` without an argument.
+- `search_max_mb` (`100`) — text `<leader>fg` reads in all (both sides of every file); files after that are skipped (see [search.md](search.md)).
+- `search_max_results` (`5000`) — matching lines `<leader>fg` lists.
 - `connector_renderer` (`"auto"`) — connector gutters: `"auto"` draws anti-aliased image ribbons when the terminal supports Kitty graphics, else block characters; `"kitty"` / `"cells"` force one (see [multi-view.md](multi-view.md)).
 - `kitty_cell_px` (`nil`) — `{ w, h }` cell size in pixels for the image ribbons when the terminal does not report its size.
 

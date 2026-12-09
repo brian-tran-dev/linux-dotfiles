@@ -72,6 +72,7 @@ local function panel_rows(ctx)
 	}
 	if ctx.kind == "commit" then
 		rows[#rows + 1] = { "<leader>ff", "find a changed file", "lists only the files in the tree", keys = { "<leader>ff" } }
+		rows[#rows + 1] = { "<leader>fg", "search the changed files", "old and new text: added, deleted and unchanged lines · <a-r> regex on/off", keys = { "<leader>fg" } }
 	end
 	rows[#rows + 1] = { "<leader>/", "this help", "q / <Esc> close it", keys = { "<leader>/" } }
 	return rows

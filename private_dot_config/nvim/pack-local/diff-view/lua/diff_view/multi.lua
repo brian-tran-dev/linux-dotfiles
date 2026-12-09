@@ -366,6 +366,35 @@ function V:set_cursor_line(lnum)
 	self.conn:redraw()
 end
 
+--- Cursor on line `m.lnum` of side `m.side` ("old" | "new") at byte `m.col`, centred
+--- (a search match). An old line focuses the left pane when the main area has focus.
+---@param m { side: "old"|"new", lnum: integer, col?: integer }
+function V:goto_match(m)
+	if self.closed then
+		return
+	end
+	local col = m.col or 0
+	if m.side == "new" and not self.deleted then
+		self:set_cursor_line(m.lnum)
+		pcall(api.nvim_win_set_cursor, self.right_win, { cursor_row(self.right_win), col })
+		return
+	end
+	if not api.nvim_win_is_valid(self.left_win) then
+		return
+	end
+	local l = math.max(1, math.min(m.lnum, api.nvim_buf_line_count(self.left_buf)))
+	if api.nvim_get_current_win() == self.right_win then
+		api.nvim_set_current_win(self.left_win)
+	end
+	pcall(api.nvim_win_set_cursor, self.left_win, { l, col })
+	api.nvim_win_call(self.left_win, function()
+		vim.cmd("normal! zz")
+	end)
+	self.sync:sync_from(self.left_win)
+	self:render(false)
+	self.conn:redraw()
+end
+
 function V:buffers()
 	return { self.left_buf, self.right_buf }
 end

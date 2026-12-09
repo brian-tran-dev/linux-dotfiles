@@ -10,6 +10,7 @@ Status: implemented (Lua UI, Rust diff engine and branch index with a Lua fallba
 - [comparisons.md](comparisons.md) — what is compared (working changes, `:dnow`, `:dcmp`, `:dwork`), status letters, renames, untracked files.
 - [file-tree.md](file-tree.md) — the side-menu file tree: rows, keys, sticky ancestor header, folder summary, preview.
 - [copy-path.md](copy-path.md) — `y`: the 2×2 copy-path modal.
+- [search.md](search.md) — `<leader>fg`: live search through both sides of the changed files (added, deleted and unchanged lines).
 - [marks.md](marks.md) — read marks (`mv` `md` `mc` `ma`), highlight, lifetime, auto-clear.
 - [single-view.md](single-view.md) — VSCode-style inline diff in one pane, editable with LSP when it is the working tree.
 - [multi-view.md](multi-view.md) — JetBrains-style side-by-side panes with a connector gutter and synced scrolling.

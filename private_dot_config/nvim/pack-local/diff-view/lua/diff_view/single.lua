@@ -820,6 +820,58 @@ function V:set_cursor_line(lnum)
 	end)
 end
 
+--- Cursor on line `m.lnum` of side `m.side` ("old" | "new") at byte `m.col`, centred
+--- (a search match). A deleted line of an editable file is shown in the deleted-lines
+--- overlay, which this opens when the pane is the current window.
+---@param m { side: "old"|"new", lnum: integer, col?: integer }
+function V:goto_match(m)
+	if self.closed or not api.nvim_win_is_valid(self.win) then
+		return
+	end
+	local col = m.col or 0
+	local function center(win)
+		api.nvim_win_call(win, function()
+			vim.cmd("normal! zz")
+		end)
+	end
+	if self.mode == "edit" then
+		if m.side == "new" then
+			local row = math.max(1, math.min(m.lnum, api.nvim_buf_line_count(self.buf)))
+			api.nvim_win_set_cursor(self.win, { row, col })
+			center(self.win)
+			return
+		end
+		for _, blk in pairs(self.between or {}) do
+			if m.lnum >= blk.first and m.lnum <= blk.last then
+				local nlines = api.nvim_buf_line_count(self.buf)
+				local row = math.max(1, math.min(blk.a > 0 and blk.a or 1, nlines))
+				api.nvim_win_set_cursor(self.win, { row, 0 })
+				center(self.win)
+				if api.nvim_get_current_win() == self.win then
+					self:_overlay_open(blk, false)
+					local ov = self.overlay
+					if ov and ov.win and api.nvim_win_is_valid(ov.win) then
+						pcall(api.nvim_win_set_cursor, ov.win, { m.lnum - blk.first + 1, col })
+					end
+				end
+				return
+			end
+		end
+		return
+	end
+	local row
+	if m.side == "old" then
+		row = self.old_row and self.old_row[m.lnum]
+	else
+		row = self.new_row and self.new_row[m.lnum]
+	end
+	if not row then
+		return self:set_cursor_line(m.lnum)
+	end
+	api.nvim_win_set_cursor(self.win, { row, col })
+	center(self.win)
+end
+
 ----------------------------------------------------------------------------------------
 -- Overlay over deleted virtual lines (editable mode)
 ----------------------------------------------------------------------------------------

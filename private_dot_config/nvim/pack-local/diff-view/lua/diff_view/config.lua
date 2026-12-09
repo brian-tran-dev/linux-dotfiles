@@ -15,6 +15,8 @@ M.defaults = {
 	icons = true,
 	title_max_lines = 3, -- panel titles wrap onto up to this many rows, then shorten in the middle
 	commit_list_max = 5000, -- :dsingle without an argument lists at most this many commits
+	search_max_mb = 100, -- <leader>fg reads at most this much text (both sides, all files)
+	search_max_results = 5000, -- <leader>fg lists at most this many matching lines
 	-- connector gutters: "auto" draws smooth image ribbons when the terminal supports
 	-- Kitty graphics (Kitty, Ghostty, herdr in those; tmux with allow-passthrough),
 	-- else block characters; "kitty" / "cells" force one
