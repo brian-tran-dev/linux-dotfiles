@@ -216,17 +216,24 @@ H.test("sticky header: the cursor row's folders as a path", function()
 	vim.fn.winrestview({ topline = 58 })
 	tv:update_sticky()
 	H.check("every folder of the cursor row, even one on screen", vim.deep_equal(sticky_text(tv), { " pkg/zed/" }), sticky_text(tv))
-	-- a top-level row has no folders: no header, whatever the top row is inside
+	-- a top-level row has no folders: the header stays, blank
 	local top = tv.tree:find("top.lua", "file")
 	api.nvim_win_set_cursor(win, { tv.row_of[top], 0 })
 	vim.fn.winrestview({ topline = 58 })
 	tv:update_sticky()
-	H.check("top-level cursor row: no header", sticky_text(tv) == nil, sticky_text(tv))
-	-- every folder on screen: no header
+	H.check("top-level cursor row: blank header", vim.deep_equal(sticky_text(tv), { " " }), sticky_text(tv))
+	-- every folder on screen, at the top of the list: still shown, over a blank row
+	-- above the first one, so the first row is not hidden
 	api.nvim_win_set_cursor(win, { 5, 0 })
-	vim.fn.winrestview({ topline = 1 })
+	vim.fn.winrestview({ topline = 1, topfill = 0 })
 	tv:update_sticky()
-	H.check("no header at the top", tv.sticky_win == nil)
+	local v = vim.fn.winsaveview()
+	H.check("header at the top of the list", vim.deep_equal(sticky_text(tv), { " pkg/sub/" }), sticky_text(tv))
+	H.check("over a blank row above the first: row 1 stays visible", v.topline == 1 and v.topfill == 1, v)
+	api.nvim_win_set_cursor(win, { 1, 0 })
+	tv:update_sticky()
+	v = vim.fn.winsaveview()
+	H.check("cursor on row 1: just below the header", v.topline == 1 and v.topfill == 1 and vim.deep_equal(sticky_text(tv), { " " }), v)
 	-- the cursor moved up under the header (k): the view scrolls back instead
 	api.nvim_win_set_cursor(win, { 31, 0 })
 	vim.fn.winrestview({ topline = 30 })
@@ -256,9 +263,9 @@ H.test("sticky header: the cursor row's folders as a path", function()
 	vim.cmd("silent! only")
 end)
 
-H.test("sticky header: never scrolls the list for j / k", function()
+H.test("sticky header: always the whole path, a border k scrolls at", function()
 	-- a path that needs two header rows in 35 columns: lib/very_long_folder_name/ +
-	-- another_long_folder_name/third/ (not flattened: each folder has two children)
+	-- another_long_folder_name/third/
 	local files = {}
 	for _, d in ipairs({ "lib/very_long_folder_name", "lib/very_long_folder_name/another_long_folder_name", "lib/very_long_folder_name/another_long_folder_name/third" }) do
 		files[#files + 1] = f(d .. "/zz.lua")
@@ -266,33 +273,52 @@ H.test("sticky header: never scrolls the list for j / k", function()
 	for i = 1, 40 do
 		files[#files + 1] = f(("lib/very_long_folder_name/another_long_folder_name/third/f%02d.lua"):format(i))
 	end
+	for i = 1, 15 do
+		files[#files + 1] = f(("zfolder/g%02d.lua"):format(i))
+	end
+	-- rows: 1 lib/very_long_folder_name/ (one folder chain), 2 another_long_folder_name/,
+	-- 3 third/, 4..43 f01..f40, 44 third/zz.lua, 45 another…/zz.lua, 46 very_long…/zz.lua
 	local tv, _, _, win = make_view(files)
 	vim.cmd("resize 12")
+	local FULL = { " lib/very_long_folder_name/", " another_long_folder_name/third/" }
 	local function state()
 		return { top = vim.fn.line("w0"), cur = api.nvim_win_get_cursor(win)[1], rows = sticky_text(tv) }
 	end
-	-- the full path, with room for it
+	local function move(row)
+		api.nvim_win_set_cursor(win, { row, 0 })
+		tv:update_sticky()
+		return state()
+	end
 	api.nvim_win_set_cursor(win, { 20, 0 })
 	vim.fn.winrestview({ topline = 15 })
 	tv:update_sticky()
-	H.check("full path on two rows", vim.deep_equal(state().rows, { " lib/very_long_folder_name/", " another_long_folder_name/third/" }), state())
-	-- one row above the cursor (k): the path is shortened to it, the list stays
-	api.nvim_win_set_cursor(win, { 16, 0 })
-	tv:update_sticky()
-	local s = state()
-	H.check("one row of room: shortened, not scrolled", s.top == 15 and s.cur == 16 and vim.deep_equal(s.rows, { " …/another_long_folder_name/third/" }), s)
-	-- k onto the first row: the list scrolls back one row, as Neovim does at the top
-	api.nvim_win_set_cursor(win, { 15, 0 })
+	H.check("whole path on two rows", vim.deep_equal(state().rows, FULL), state())
+	-- k up to the border: the list stays
+	local s
+	for row = 19, 17, -1 do
+		s = move(row)
+	end
+	H.check("k down to the border: not scrolled", s.top == 15 and s.cur == 17 and vim.deep_equal(s.rows, FULL), s)
+	-- k at the border: one row per press, the cursor stays the first row below it
+	s = move(16)
+	H.check("k at the border: one row", s.top == 14 and s.cur == 16 and vim.deep_equal(s.rows, FULL), s)
+	s = move(15)
+	H.check("k again: one more row", s.top == 13 and s.cur == 15 and vim.deep_equal(s.rows, FULL), s)
+	-- j away from the border: the list stays
+	s = move(16)
+	H.check("j: not scrolled", s.top == 13 and s.cur == 16 and vim.deep_equal(s.rows, FULL), s)
+	-- the height is the longest path's: a shorter one leaves its last row blank, so k into
+	-- a deeper folder still scrolls one row
+	api.nvim_win_set_cursor(win, { 46, 0 })
+	vim.fn.winrestview({ topline = 44 })
 	tv:update_sticky()
 	s = state()
-	H.check("k on the first row: one row back", s.top == 14 and s.cur == 15 and #s.rows == 1, s)
-	-- j away from the top: the path grows back over the rows above, the list stays
-	api.nvim_win_set_cursor(win, { 16, 0 })
-	tv:update_sticky()
-	api.nvim_win_set_cursor(win, { 17, 0 })
-	tv:update_sticky()
-	s = state()
-	H.check("j: full path again, not scrolled", s.top == 14 and #s.rows == 2, s)
+	H.check("shorter path: same height", s.top == 44 and vim.deep_equal(s.rows, { " lib/very_long_folder_name/", " " }), s)
+	s = move(45)
+	H.check("k into a longer path: one row", s.top == 43 and s.cur == 45 and vim.deep_equal(s.rows, { " lib/very_long_folder_name/", " another_long_folder_name/" }), s)
+	-- top-level rows keep the same height too
+	s = move(47)
+	H.check("top-level row: blank rows", vim.deep_equal(s.rows, { " ", " " }), s)
 	-- a jump up onto the first row (gg, <leader>k, a picked file): room for the whole path
 	api.nvim_win_set_cursor(win, { 40, 0 })
 	vim.fn.winrestview({ topline = 35 })
@@ -301,12 +327,12 @@ H.test("sticky header: never scrolls the list for j / k", function()
 	vim.fn.winrestview({ topline = 25 })
 	tv:update_sticky()
 	s = state()
-	H.check("jump: scrolled for the whole path", s.cur == 25 and s.top == 23 and #s.rows == 2, s)
-	-- the view scrolled (CTRL-E) and left the cursor on the first row: the cursor moves
+	H.check("jump: scrolled for the whole path", s.cur == 25 and s.top == 23 and vim.deep_equal(s.rows, FULL), s)
+	-- the view scrolled (CTRL-E) and left the cursor under the header: the cursor moves
 	vim.fn.winrestview({ topline = 25 })
 	tv:update_sticky()
 	s = state()
-	H.check("view scrolled: the cursor goes below the header", s.top == 25 and s.cur == 27 and #s.rows == 2, s)
+	H.check("view scrolled: the cursor goes below the header", s.top == 25 and s.cur == 27 and vim.deep_equal(s.rows, FULL), s)
 	tv:destroy()
 	vim.cmd("silent! only")
 end)
@@ -458,7 +484,8 @@ H.test("mouse wheel scrolls the tree to its end under the sticky header", functi
 	for _ = 1, 30 do
 		c.wheel("up", 5, 5)
 	end
-	H.check("wheel back to the top: no header", snap().top == 1 and snap().header == 0, snap())
+	local last = c.lua([[local v = vim.fn.winsaveview(); return { top = v.topline, fill = v.topfill, cur = v.lnum }]])
+	H.check("wheel back to the top: the header over the blank row above row 1", last.top == 1 and last.fill == snap().header and snap().header == 1, { last, snap() })
 	c.stop()
 end)
 

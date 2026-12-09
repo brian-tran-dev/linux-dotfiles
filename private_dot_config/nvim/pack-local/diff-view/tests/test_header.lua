@@ -231,7 +231,7 @@ H.test("re-flows when the editor gets narrower (child Neovim)", function()
 	c.stop()
 end)
 
-H.test("j / k through the tree never jump (title strip, wrapped sticky path; child Neovim)", function()
+H.test("j / k through the tree: no jumps, k scrolls at the header (title strip, wrapped sticky path; child Neovim)", function()
 	-- folders whose sticky path wraps onto two or three rows in the side menu, and files
 	-- with titles long enough to open the title strip, which used to re-split the side
 	-- menu and scroll it (and the sticky header then moved the cursor)
@@ -283,7 +283,9 @@ H.test("j / k through the tree never jump (title strip, wrapped sticky path; chi
 			local _, rt = require("diff_view.session")._state()
 			local w, tv = rt.layout.side_win, rt.tv
 			local sticky = tv.sticky_win and vim.api.nvim_win_is_valid(tv.sticky_win) and vim.api.nvim_win_get_height(tv.sticky_win) or 0
-			return { top = vim.fn.line("w0", w), cur = vim.api.nvim_win_get_cursor(w)[1], sticky = sticky, strip = rt.layout:header_open(), count = #tv.rows }
+			-- the first row shown, counting the blank rows above row 1 as 0, -1, …
+			local v = vim.api.nvim_win_call(w, vim.fn.winsaveview)
+			return { top = v.topline - v.topfill, cur = vim.api.nvim_win_get_cursor(w)[1], sticky = sticky, strip = rt.layout:header_open(), count = #tv.rows }
 		]])
 	end
 	local prev = snap()
@@ -297,8 +299,11 @@ H.test("j / k through the tree never jump (title strip, wrapped sticky path; chi
 		if key == "j" then
 			ok_scroll = d >= 0 and d <= 1
 		else
-			-- the press that brings the header in scrolls one more row to make room
-			ok_scroll = d <= 0 and (d >= -1 or (d == -2 and prev.sticky == 0 and s.sticky > 0))
+			-- k scrolls only when the cursor was at the header's border (or the window's
+			-- top) or the header grew: one row, plus the rows it grew by on that press
+			local grew = math.max(0, s.sticky - prev.sticky)
+			local at_border = prev.cur == prev.top + prev.sticky
+			ok_scroll = d <= 0 and d >= -(1 + grew) and (d == 0 or at_border or grew > 0)
 		end
 		if s.cur ~= want or not ok_scroll or s.cur < s.top + s.sticky then
 			bad[#bad + 1] = { key = key, before = prev, after = s }
@@ -315,7 +320,7 @@ H.test("j / k through the tree never jump (title strip, wrapped sticky path; chi
 	for _ = 1, prev.count + 2 do
 		press("k")
 	end
-	H.check("every j / k: the cursor moves one row, the list at most one row its way, the header never over the cursor", #bad == 0, bad[1])
+	H.check("every j / k: the cursor moves one row, j scrolls at most one row, k only at the header's border, the header never over the cursor", #bad == 0, bad[1])
 	H.check("the title strip opened or closed with the tree scrolled", strip_scrolled)
 	H.check("a wrapped sticky path was shown", max_sticky >= 2, max_sticky)
 	c.stop()

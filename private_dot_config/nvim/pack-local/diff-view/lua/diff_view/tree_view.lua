@@ -9,6 +9,7 @@ local M = {}
 
 local ns = api.nvim_create_namespace("diff_view_tree")
 local sticky_ns = api.nvim_create_namespace("diff_view_tree_sticky")
+local pad_ns = api.nvim_create_namespace("diff_view_tree_sticky_pad")
 
 ---@type table<integer, table> buf -> view
 local by_buf = {}
@@ -198,7 +199,19 @@ function TV:render(keep_node)
 		self.row_of[idx] = r
 	end
 	self.hl = hl
+	local win = self.win and api.nvim_win_is_valid(self.win) and self.win
+	local view = win and api.nvim_win_call(win, vim.fn.winsaveview)
 	util.set_lines(self.buf, lines)
+	-- replacing the lines can drop the blank rows above the first one and the view's
+	-- place in them: put both back, or the header would take it for a scroll
+	local pad = self._pad
+	self._pad = nil
+	self:_set_pad(pad or 0)
+	if view and view.topline == 1 and view.topfill > 0 then
+		api.nvim_win_call(win, function()
+			vim.fn.winrestview({ topline = 1, topfill = view.topfill })
+		end)
+	end
 	if keep_node and self.row_of[keep_node] and self.win and api.nvim_win_is_valid(self.win) then
 		pcall(api.nvim_win_set_cursor, self.win, { self.row_of[keep_node], 0 })
 	end
@@ -274,7 +287,8 @@ end
 --- node a click maps to).
 --- Returns { lines, hls = per line { { start, end, group } }, segs = per line
 --- { { first_col, last_col, idx } } (display columns, 0-based, end exclusive) }, or nil.
---- Rows beyond `max_lines` drop the outermost names behind `…/`.
+--- Rows beyond `max_lines` (a window too short for the whole path) drop the outermost
+--- names behind `…/`.
 function M.path_layout(parts, width, max_lines)
 	if #parts == 0 or max_lines < 1 then
 		return nil
@@ -349,20 +363,15 @@ function M.path_layout(parts, width, max_lines)
 	return res
 end
 
---- Folder names for the header of node `idx` with the window's first row at `top`, or
---- nil when the node has no folder scrolled out above `top`.
-function TV:_sticky_parts(idx, top)
-	local anc = idx and self.tree:ancestors(idx) or {}
-	if #anc == 0 then
-		return nil
-	end
-	local outer = self.row_of[anc[#anc]]
-	if not outer or outer >= top then
-		return nil -- every folder of the row is on screen
+--- Folder names of folder `dir` itself and every folder above it, outermost first.
+function TV:_path_parts(dir)
+	local chain = { dir }
+	for _, a in ipairs(self.tree:ancestors(dir)) do
+		chain[#chain + 1] = a
 	end
 	local parts = {}
-	for i = #anc, 1, -1 do
-		local a = anc[i]
+	for i = #chain, 1, -1 do
+		local a = chain[i]
 		for piece in self.tree.nodes[a].name:gmatch("[^/]+") do -- folder chains (a/b/c) are one node
 			parts[#parts + 1] = { text = util.sanitize(piece), idx = a }
 		end
@@ -370,63 +379,123 @@ function TV:_sticky_parts(idx, top)
 	return parts
 end
 
---- Show, resize or close the header for the cursor row. It never covers the cursor,
---- and moving the cursor one row (j / k) never scrolls the list by more than Neovim
---- itself does: a path taller than the rows above the cursor is shortened to fit them
---- (outermost folders behind …/) instead, and grows back as the cursor moves away from
---- the top. Only when the cursor is on the first row does the header need room:
----   * the view was scrolled (wheel, CTRL-E, CTRL-D, zt) and left the cursor there:
----     the cursor moves below the header;
----   * the cursor jumped there (gg, a picked file): the view scrolls for the whole path;
----   * the cursor moved up one row (k): the view scrolls back one row.
+--- Folder names for the header of node `idx`, outermost first, or nil for a top-level
+--- row (no folders).
+function TV:_sticky_parts(idx)
+	local n = idx and self.tree.nodes[idx]
+	if not n or n.parent == 0 then
+		return nil
+	end
+	return self:_path_parts(n.parent)
+end
+
+--- Rows the header keeps: as many as the longest folder path in the tree needs at this
+--- width (so it never changes height while the cursor moves), at most `cap`. Cached
+--- per tree and width: O(folders × depth).
+function TV:_bar_rows(width, cap)
+	if self._bar_tree ~= self.tree or self._bar_width ~= width then
+		local h = 0
+		for i, n in ipairs(self.tree.nodes) do
+			if n.kind == "dir" then
+				h = math.max(h, #M.path_layout(self:_path_parts(i), width, math.huge).lines)
+			end
+		end
+		self._bar_tree, self._bar_width, self._bar_full = self.tree, width, h
+	end
+	return math.max(0, math.min(self._bar_full, cap))
+end
+
+--- Blank virtual rows above the first row, as many as the header has: at the top of
+--- the list the header sits on them instead of hiding the first rows.
+function TV:_set_pad(rows)
+	if self._pad == rows then
+		return
+	end
+	self._pad = rows
+	api.nvim_buf_clear_namespace(self.buf, pad_ns, 0, -1)
+	if rows > 0 and api.nvim_buf_line_count(self.buf) > 0 then
+		local virt = {}
+		for i = 1, rows do
+			virt[i] = { { "", "" } }
+		end
+		api.nvim_buf_set_extmark(self.buf, pad_ns, 0, 0, { virt_lines = virt, virt_lines_above = true })
+	end
+end
+
+--- First row shown in `win`, counting the blank rows above row 1 as 0, -1, …
+function TV:_edge(win)
+	local v = api.nvim_win_call(win, vim.fn.winsaveview)
+	return v.topline - (v.topline == 1 and v.topfill or 0)
+end
+
+function TV:_set_edge(win, e)
+	local v = api.nvim_win_call(win, vim.fn.winsaveview)
+	if e >= 1 then
+		v.topline, v.topfill = e, 0
+	else
+		v.topline, v.topfill = 1, 1 - e
+	end
+	api.nvim_win_call(win, function()
+		vim.fn.winrestview(v)
+	end)
+end
+
+--- Show or update the header: always there (when the tree has folders), as tall as the
+--- longest folder path, showing every folder of the cursor row (blank on a top-level
+--- row). It never covers the cursor: it is a border the cursor stops at.
+---   * the cursor moved up onto it (k, gg, a picked file): the list scrolls back so the
+---     cursor is the first row below it (one row per k);
+---   * the view was scrolled (wheel, CTRL-E, CTRL-D, zt) and left the cursor under it:
+---     the cursor moves to the first row below it.
 function TV:update_sticky()
 	local win = self.win
 	if not (win and api.nvim_win_is_valid(win)) or not self.rows or #self.rows == 0 then
-		self._last_top, self._last_cur = nil, nil
+		self._last_top, self._last_edge, self._last_cur = nil, nil, nil
+		if api.nvim_buf_is_valid(self.buf) then
+			self:_set_pad(0)
+		end
 		return self:close_sticky()
 	end
-	local height = api.nvim_win_get_height(win)
+	-- rows of text: nvim_win_get_height counts the winbar ("[1] Files (N)") too, which
+	-- let the list scroll one row past its end (and jump back on the next k)
+	local height = vim.fn.getwininfo(win)[1].height
 	local width = api.nvim_win_get_width(win)
 	local count = api.nvim_buf_line_count(self.buf)
-	local top = self:_clamp_scroll(win, vim.fn.line("w0", win), height)
-	local cap = math.min(self.opts.sticky_max_lines or 3, math.floor(height / 2))
-	local cur = api.nvim_win_get_cursor(win)[1]
-	local last_top, last_cur = self._last_top, self._last_cur
-	-- scrolled without moving the cursor, or dragging it along to the first row
-	local view_scroll = last_top ~= nil and top > last_top and (cur == last_cur or (last_cur or 0) < top)
-	local jumped = last_cur == nil or math.abs(cur - last_cur) > 1
-	local layout
-	for _ = 1, 8 do
-		cur = api.nvim_win_get_cursor(win)[1]
-		local parts = cap >= 1 and self:_sticky_parts(self.rows[cur], top) or nil
-		if not parts then
-			layout = nil
-			break
-		end
-		local full = M.path_layout(parts, width, cap)
-		local room = cur - top -- rows above the cursor
-		if room >= #full.lines then
-			layout = full
-			break
-		elseif room >= 1 then
-			layout = M.path_layout(parts, width, room)
-			break
-		end
-		if view_scroll and top + #full.lines <= count then
-			api.nvim_win_set_cursor(win, { top + #full.lines, 0 })
-		else
-			local view = api.nvim_win_call(win, vim.fn.winsaveview)
-			view.topline = math.max(1, cur - (jumped and #full.lines or 1))
-			api.nvim_win_call(win, function()
-				vim.fn.winrestview(view)
-			end)
-			top = vim.fn.line("w0", win)
-		end
-		layout = nil
-	end
-	self._last_top, self._last_cur = top, api.nvim_win_get_cursor(win)[1]
-	if not layout then
+	local rows = self:_bar_rows(width, height - 1) -- the cursor needs a row below it
+	self:_set_pad(rows)
+	if rows < 1 then
+		self._last_top, self._last_edge, self._last_cur = nil, nil, nil
 		return self:close_sticky()
+	end
+	local top = self:_clamp_scroll(win, vim.fn.line("w0", win), height)
+	local e = self:_edge(win)
+	local cur = api.nvim_win_get_cursor(win)[1]
+	local last_top, last_e, last_cur = self._last_top, self._last_edge, self._last_cur
+	-- the first row moved down without the cursor, or dragging it along (wheel, CTRL-E,
+	-- CTRL-D, zt). Anything else keeps the cursor: it moved itself, a resize, or the
+	-- blank rows above row 1 were hidden by a restored view (they are shown again)
+	local view_scroll = last_top ~= nil and top > last_top and (cur == last_cur or (last_cur or 0) < top)
+	-- arrived at the top of the list (gg, a restored view, the first render): show all of
+	-- the blank rows above row 1, so the header hides none of the first rows. Scrolling
+	-- down into them (CTRL-E, the wheel) is left as it is.
+	if (last_e == nil or e < last_e) and e <= 1 and e > 1 - rows then
+		self:_set_edge(win, 1 - rows)
+		e = self:_edge(win)
+	end
+	if cur < e + rows then
+		if view_scroll and e + rows <= count then
+			api.nvim_win_set_cursor(win, { e + rows, 0 })
+		else
+			self:_set_edge(win, cur - rows)
+		end
+		e = self:_edge(win)
+		cur = api.nvim_win_get_cursor(win)[1]
+	end
+	self._last_top, self._last_edge, self._last_cur = vim.fn.line("w0", win), e, cur
+	local parts = self:_sticky_parts(self.rows[cur])
+	local layout = parts and M.path_layout(parts, width, rows) or { lines = {}, hls = {}, segs = {} }
+	for i = #layout.lines + 1, rows do
+		layout.lines[i], layout.hls[i], layout.segs[i] = " ", {}, {}
 	end
 	local lines = layout.lines
 	self._sticky_segs = layout.segs
@@ -515,16 +584,29 @@ end
 --- Right-click on the tree at buffer line `line` of its window: a folder expands or
 --- collapses where it is (the cursor stays on its row unless that row goes away
 --- inside the collapsed folder), a file opens like `l`. Clicks pass through the
---- sticky header float to the line under it: a click there maps to the folder name
---- at window column `col` (1-based; nil: the deepest folder on that header row).
+--- sticky header float: a click on it maps to the folder name at window column `col`
+--- (1-based; nil: the deepest folder on that header row), and a click on its blank
+--- part does nothing. `row`: the clicked row of the window's text area (1-based);
+--- nil: worked out from `line`.
 ---@param line integer
 ---@param col? integer
-function TV:click(line, col)
+---@param row? integer
+function TV:click(line, col, row)
 	local win = self.win
-	if not (win and api.nvim_win_is_valid(win)) or line < 1 then
+	if not (win and api.nvim_win_is_valid(win)) then
 		return
 	end
-	local idx = self:_sticky_hit(line - vim.fn.line("w0", win) + 1, col) or self.rows[line]
+	row = row or (line - self:_edge(win) + 1)
+	local idx
+	local header = self.sticky_win and api.nvim_win_is_valid(self.sticky_win) and self._sticky_segs
+	if header and row >= 1 and row <= #header then
+		idx = self:_sticky_hit(row, col)
+		if not idx then
+			return
+		end
+	elseif line >= 1 then
+		idx = self.rows[line]
+	end
 	local n = idx and self.tree.nodes[idx]
 	if not n then
 		return
@@ -536,15 +618,13 @@ function TV:click(line, col)
 		if not n.expanded and cur and cur ~= idx and vim.tbl_contains(self.tree:ancestors(cur), idx) then
 			keep = idx
 		end
-		local view = api.nvim_win_call(win, vim.fn.winsaveview)
+		local edge = self:_edge(win)
 		self:render(keep)
 		-- the rows above stay put: no jump to bring the cursor row into view (unless
-		-- it is a folder from the header, scrolled out above)
-		local row = self.row_of[keep]
-		if row then
-			api.nvim_win_call(win, function()
-				vim.fn.winrestview({ topline = math.min(view.topline, row) })
-			end)
+		-- it is a folder from the header, scrolled out above: then just below it)
+		local keep_row = self.row_of[keep]
+		if keep_row then
+			self:_set_edge(win, math.min(edge, keep_row - (self._pad or 0)))
 			self:update_sticky()
 		end
 		return

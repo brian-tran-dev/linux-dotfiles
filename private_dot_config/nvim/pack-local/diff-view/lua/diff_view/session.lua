@@ -189,14 +189,16 @@ local function map_common(buf, real)
 				end
 				local pos = vim.fn.getmousepos()
 				if rt and rt.tv then
-					rt.tv:click(pos.line, pos.wincol)
+					-- winrow counts the winbar; the blank rows above the first row give line 0
+					local bar = vim.fn.getwininfo(pos.winid)[1].winbar or 0
+					rt.tv:click(pos.line, pos.wincol, pos.winrow - bar)
 				end
 			end, {
 				desc = "diff-view: right-click a folder to expand / collapse it, a file to open it",
 				check = function()
 					local tv = rt and rt.tv
 					local pos = vim.fn.getmousepos()
-					return tv ~= nil and tv.win ~= nil and pos.winid == tv.win and pos.line > 0
+					return tv ~= nil and tv.win ~= nil and pos.winid == tv.win and pos.winrow > (vim.fn.getwininfo(tv.win)[1].winbar or 0)
 				end,
 			})
 		end
@@ -1410,7 +1412,7 @@ local function reveal_shown(win)
 	local v = rt.side_view
 	if row and v and v.topline and row >= v.topline and row < v.topline + api.nvim_win_get_height(win) then
 		api.nvim_win_call(win, function()
-			vim.fn.winrestview({ topline = v.topline, lnum = row, col = 0 })
+			vim.fn.winrestview({ topline = v.topline, topfill = v.topfill, lnum = row, col = 0 })
 		end)
 	end
 	if rt.tv then

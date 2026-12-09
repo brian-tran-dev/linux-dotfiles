@@ -156,14 +156,10 @@ end)
 
 H.test("sticky header closes with the side menu", function()
 	local session = require("diff_view.session")
-	-- the test tree is too shallow for a real header; open one the way update_sticky does
+	-- the header is always there while the tree has folders
 	local function show_sticky()
 		local _, rt = state()
-		local buf = api.nvim_create_buf(false, true)
-		rt.tv.sticky_win = api.nvim_open_win(buf, false, {
-			relative = "win", win = rt.layout.side_win, row = 0, col = 0,
-			width = 10, height = 1, focusable = false, style = "minimal",
-		})
+		rt.tv:update_sticky()
 		return rt.tv.sticky_win
 	end
 	local sticky = show_sticky()
@@ -604,8 +600,9 @@ H.test("right-click in the tree from any panel (child Neovim)", function()
 			local info = vim.fn.getwininfo(r.layout.side_win)[1]
 			for i, l in ipairs(vim.api.nvim_buf_get_lines(r.tv.buf, 0, -1, false)) do
 				if l:find(name, 1, true) then
-					local top = vim.fn.line("w0", r.layout.side_win)
-					return { info.winrow - 1 + info.winbar + i - top, info.wincol + 1 }
+					-- the blank rows above row 1 (the sticky header sits on them) push it down
+					local v = vim.api.nvim_win_call(r.layout.side_win, vim.fn.winsaveview)
+					return { info.winrow - 1 + info.winbar + i - v.topline + v.topfill, info.wincol + 1 }
 				end
 			end
 		end
@@ -655,6 +652,22 @@ H.test("right-click in the tree from any panel (child Neovim)", function()
 	c.input("<Esc>")
 	H.check("in a pane: normal right-click", after[1] == 2 and after[2]:lower() == "v", after)
 	H.check("tree untouched", c.lua([[return _G.node("src", "dir").expanded]]) == true)
+	-- the sticky header (on the blank row above row 1 here): a click on a folder name in
+	-- it collapses that folder
+	local hdr = c.lua([[
+		local r = _G.rt()
+		local w = r.layout.side_win
+		vim.api.nvim_set_current_win(w)
+		vim.api.nvim_win_set_cursor(w, { r.tv.row_of[r.tree:find("src/one.lua", "file")], 0 })
+		r.tv:update_sticky()
+		local info = vim.fn.getwininfo(w)[1]
+		local v = vim.api.nvim_win_call(w, vim.fn.winsaveview)
+		return { row = info.winrow - 1 + info.winbar, col = info.wincol - 1, text = vim.api.nvim_buf_get_lines(r.tv.sticky_buf, 0, -1, false), fill = v.topfill }
+	]])
+	H.check("header over the blank row above row 1", hdr.fill == #hdr.text and hdr.text[1] == " src/", hdr)
+	c.click("right", hdr.row, hdr.col + 2)
+	H.check("click on a folder name in the header collapses it", c.lua([[return _G.node("src", "dir").expanded]]) == false)
+	H.check("the cursor on that folder", c.lua([[local r = _G.rt(); return r.tv:current() == r.tree:find("src", "dir")]]))
 	c.stop()
 end)
 

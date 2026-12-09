@@ -25,7 +25,7 @@
 - `<CR>` / `l` / `o` / `<Right>`: on a folder, expand or collapse it; on a file, focus the diff pane.
 - Right-click (any session panel may be focused):
   - On a folder: expand or collapse it. The cursor stays on its row and the main area keeps what it shows, so folders can be opened to look around; only when collapsing hides the cursor's row does the cursor move onto that folder (as with the keyboard). The rows above stay where they are.
-  - On the sticky header: the folder whose name was clicked collapses (a click on a slash or after the last name picks the name before it) and the cursor moves onto it, scrolling it into view. The header float lets clicks through, so the click is mapped from the line and window column under it back to that folder.
+  - On the sticky header: the folder whose name was clicked collapses (a click on a slash or after the last name picks the name before it) and the cursor moves onto it, scrolling it into view below the header; a click on a blank header row does nothing. The header float lets clicks through, so the click is mapped from the clicked row and column of the tree window (`getmousepos()`: `winrow` without the winbar, `wincol`) back to that folder.
   - On a file: like `l` — open it and focus its diff (when it is already shown, just focus it).
   - Quick repeated clicks on the same row arrive as double / triple clicks; each one toggles again.
   - A click is handled with the keys of the window it was made from, so the mapping sits on every session buffer and checks which window was clicked (`getmousepos()`); anywhere outside the tree the right button keeps its normal behaviour (popup menu, `'mousemodel'`), and in insert mode the click leaves insert mode first.
@@ -35,18 +35,17 @@
 - `sa`: expand every folder.
 
 ## Sticky ancestor header
-- Follows the cursor row (not the top row of the window): once one of its folders is scrolled out above the window, a non-focusable floating window over the top of the tree shows all of that row's folders, outermost first, as one path ending with a slash like folder rows: `src/page/app/customer/pay/`. That includes folders still on screen, so the path is complete. The file itself is not part of it (it is the cursor row).
+- Always shown over the top of the tree while the tree has folders: a non-focusable floating window with every folder of the cursor row, outermost first, as one path ending with a slash like folder rows: `src/page/app/customer/pay/`. It never leaves a folder out, whether or not the folder rows are on screen. The file itself is not part of it (it is the cursor row); on a top-level row (no folders) it is blank.
 - Path text, not tree rows: folder names in `DiffViewStickyPath` (the directory colour), the slashes bold in `DiffViewStickySlash` (a different colour). Folder chains shown as one tree row (`src/components/ui/`) are separate names in the path.
-- A path wider than the tree wraps after a slash onto more rows, at most `sticky_max_lines` (default 3) and at most half the tree window; when it still does not fit, the outermost folders are dropped behind `…/` so the folders nearest the file stay. A name wider than a whole row is cut over rows (it starts on the row it follows when a fair part of that row is left).
-- No header while every folder of the cursor row is on screen, or on a top-level row (no folders).
+- A path wider than the tree wraps after a slash onto more rows; a name wider than a whole row is cut over rows (it starts on the row it follows when a fair part of that row is left).
+- Fixed height: as many rows as the longest folder path in the tree needs at the tree's width, so it does not change height while the cursor moves (a shorter path leaves its last rows blank). It changes only when the tree or the side menu's width changes. Only a window too short for that height plus the cursor row shortens a path (outermost folders behind `…/`).
+- At the top of the list it sits on blank rows above the first row (virtual lines), so it hides none of the first rows. Scrolling up (`CTRL-Y`, mouse wheel) reaches them; arriving at the top another way (`gg`, a restored view, the first render) shows them too, and the tree keeps them across redraws (expand / collapse).
 - The last header row has an underline separator.
-- The header never covers the cursor, and `j` / `k` never make the list jump: a path taller than the rows above the cursor is shortened to those rows (outermost folders behind `…/`) instead of scrolling the list, and grows back to the whole path as the cursor moves away from the top. Only with the cursor on the first row does the header need room:
-  - the view scrolled down without the cursor (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`) and left it there: the cursor moves to the first row below the header;
-  - the cursor moved up one row (`k`): the list scrolls back one row (one more than Neovim's own, on the press that brings the header in);
-  - the cursor jumped there (`gg`, `<leader>k`, a picked file): the list scrolls for the whole path.
-- Scrolling back after a wheel step used to undo the step (the wheel stopped in the middle of the list), and a header growing over the cursor used to scroll the list back several rows on one `k`.
-- The list does not scroll past its end: the last row stays at the bottom of the window (Neovim would otherwise let the wheel scroll it up to the top).
-- Updated on `WinScrolled` and `CursorMoved` of the tree window, in O(depth).
+- It is a border the cursor stops at; it never covers the cursor:
+  - `k` (or a jump such as `gg`, `<leader>k`, a picked file) onto it: the list scrolls back so the cursor is the first row below it — one row per `k`, never more, since its height is fixed. `j` never scrolls the list back.
+  - The view scrolled down without the cursor (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`) and left it under the header: the cursor moves to the first row below it. Only a real downward move of the first row counts: when something else hides the blank rows above row 1 (a restored view), they are shown again instead of moving the cursor.
+- The list does not scroll past its end: the last row stays at the bottom of the window (Neovim would otherwise let the wheel scroll it up to the top). The window's height here is its text rows (the `[1] Files (N)` winbar is not one of them; counting it let the list scroll one row past its end and jump back on the next `k`).
+- Updated on `WinScrolled` and `CursorMoved` of the tree window, in O(depth); the fixed height is worked out once per tree and width, in O(folders × depth).
 - Closed together with the side menu (Ctrl+s, `:close`, or any other way the tree window goes away).
 
 ## Folder summary (main area, cursor on a folder)

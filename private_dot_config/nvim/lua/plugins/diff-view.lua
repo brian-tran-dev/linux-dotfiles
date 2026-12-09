@@ -4,3 +4,5 @@
 require("config.pack").add_local("diff-view")
 
 require("diff_view").setup({})
+
+vim.keymap.set("n", "<leader>rv", "<Cmd>DiffToggle<CR>", { desc = "Diff: hide / restore the session" })
