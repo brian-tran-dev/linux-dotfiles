@@ -390,6 +390,10 @@ function L:_open_header(height)
 	for _, w in ipairs(mains) do
 		widths[w] = api.nvim_win_get_width(w)
 	end
+	-- the split below takes rows from the side menu too until it moves back: Neovim
+	-- scrolls a window that shrinks and grows again, so the tree would jump (and its
+	-- sticky header take that for a scroll and move the cursor)
+	local side_view = self:side_open() and api.nvim_win_call(self.side_win, vim.fn.winsaveview)
 	if not (h.buf and api.nvim_buf_is_valid(h.buf)) then
 		h.buf = util.scratch("titles")
 		vim.bo[h.buf].bufhidden = "hide"
@@ -424,6 +428,11 @@ function L:_open_header(height)
 		pcall(api.nvim_win_set_width, mains[i], widths[mains[i]])
 	end
 	pcall(api.nvim_win_set_height, win, rows)
+	if side_view and self:side_open() then
+		api.nvim_win_call(self.side_win, function()
+			vim.fn.winrestview(side_view)
+		end)
+	end
 	return true
 end
 

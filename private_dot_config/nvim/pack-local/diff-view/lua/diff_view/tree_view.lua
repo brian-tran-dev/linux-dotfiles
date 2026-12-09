@@ -269,8 +269,9 @@ function TV:_clamp_scroll(win, top, height)
 	return vim.fn.line("w0", win)
 end
 
---- Lay out folder names as a path that wraps after its slashes.
---- `parts`: { { text, idx } } outermost first (`idx`: the folder node a click maps to).
+--- Lay out folder names as a path that wraps after its slashes; it ends with a slash
+--- too, as folder rows do. `parts`: { { text, idx } } outermost first (`idx`: the folder
+--- node a click maps to).
 --- Returns { lines, hls = per line { { start, end, group } }, segs = per line
 --- { { first_col, last_col, idx } } (display columns, 0-based, end exclusive) }, or nil.
 --- Rows beyond `max_lines` drop the outermost names behind `…/`.
@@ -301,10 +302,12 @@ function M.path_layout(parts, width, max_lines)
 		for i = from, #parts do
 			units[#units + 1] = { text = parts[i].text, group = "DiffViewStickyPath", idx = parts[i].idx }
 		end
-		for u, unit in ipairs(units) do
-			local slash = u < #units
+		for _, unit in ipairs(units) do
+			local slash = true
 			local need = api.nvim_strwidth(unit.text) + (slash and 1 or 0)
-			if w > 1 and w + need > limit then
+			-- a name that does not fit goes to the next row, unless it is wider than a
+			-- whole row anyway: then it starts here (when a fair part of the row is left)
+			if w > 1 and w + need > limit and (1 + need <= limit or limit - w < 8) then
 				flush()
 			end
 			local s = unit.text
@@ -346,9 +349,9 @@ function M.path_layout(parts, width, max_lines)
 	return res
 end
 
---- The header for node `idx` with the window's first row at `top`: its folders as a
---- path, or nil when the node has no folder scrolled out above `top`.
-function TV:_sticky_layout(idx, top, width, max_lines)
+--- Folder names for the header of node `idx` with the window's first row at `top`, or
+--- nil when the node has no folder scrolled out above `top`.
+function TV:_sticky_parts(idx, top)
 	local anc = idx and self.tree:ancestors(idx) or {}
 	if #anc == 0 then
 		return nil
@@ -364,36 +367,56 @@ function TV:_sticky_layout(idx, top, width, max_lines)
 			parts[#parts + 1] = { text = util.sanitize(piece), idx = a }
 		end
 	end
-	return M.path_layout(parts, width, max_lines)
+	return parts
 end
 
+--- Show, resize or close the header for the cursor row. It never covers the cursor,
+--- and moving the cursor one row (j / k) never scrolls the list by more than Neovim
+--- itself does: a path taller than the rows above the cursor is shortened to fit them
+--- (outermost folders behind …/) instead, and grows back as the cursor moves away from
+--- the top. Only when the cursor is on the first row does the header need room:
+---   * the view was scrolled (wheel, CTRL-E, CTRL-D, zt) and left the cursor there:
+---     the cursor moves below the header;
+---   * the cursor jumped there (gg, a picked file): the view scrolls for the whole path;
+---   * the cursor moved up one row (k): the view scrolls back one row.
 function TV:update_sticky()
 	local win = self.win
 	if not (win and api.nvim_win_is_valid(win)) or not self.rows or #self.rows == 0 then
-		self._last_top = nil
+		self._last_top, self._last_cur = nil, nil
 		return self:close_sticky()
 	end
 	local height = api.nvim_win_get_height(win)
 	local width = api.nvim_win_get_width(win)
 	local count = api.nvim_buf_line_count(self.buf)
 	local top = self:_clamp_scroll(win, vim.fn.line("w0", win), height)
-	local max_lines = math.min(self.opts.sticky_max_lines or 3, math.floor(height / 2))
-	-- the view moved down (wheel, CTRL-E, CTRL-D): the cursor follows below the header;
-	-- otherwise the cursor moved up into it (k, gg…): the view scrolls back instead
-	local scrolled_down = self._last_top ~= nil and top > self._last_top
+	local cap = math.min(self.opts.sticky_max_lines or 3, math.floor(height / 2))
+	local cur = api.nvim_win_get_cursor(win)[1]
+	local last_top, last_cur = self._last_top, self._last_cur
+	-- scrolled without moving the cursor, or dragging it along to the first row
+	local view_scroll = last_top ~= nil and top > last_top and (cur == last_cur or (last_cur or 0) < top)
+	local jumped = last_cur == nil or math.abs(cur - last_cur) > 1
 	local layout
 	for _ = 1, 8 do
-		local cur = api.nvim_win_get_cursor(win)[1]
-		layout = self:_sticky_layout(self.rows[cur], top, width, max_lines)
-		local h = layout and #layout.lines or 0
-		if cur >= top + h then
+		cur = api.nvim_win_get_cursor(win)[1]
+		local parts = cap >= 1 and self:_sticky_parts(self.rows[cur], top) or nil
+		if not parts then
+			layout = nil
 			break
 		end
-		if scrolled_down and top + h <= count then
-			api.nvim_win_set_cursor(win, { top + h, 0 })
+		local full = M.path_layout(parts, width, cap)
+		local room = cur - top -- rows above the cursor
+		if room >= #full.lines then
+			layout = full
+			break
+		elseif room >= 1 then
+			layout = M.path_layout(parts, width, room)
+			break
+		end
+		if view_scroll and top + #full.lines <= count then
+			api.nvim_win_set_cursor(win, { top + #full.lines, 0 })
 		else
 			local view = api.nvim_win_call(win, vim.fn.winsaveview)
-			view.topline = math.max(1, cur - h)
+			view.topline = math.max(1, cur - (jumped and #full.lines or 1))
 			api.nvim_win_call(win, function()
 				vim.fn.winrestview(view)
 			end)
@@ -401,7 +424,7 @@ function TV:update_sticky()
 		end
 		layout = nil
 	end
-	self._last_top = top
+	self._last_top, self._last_cur = top, api.nvim_win_get_cursor(win)[1]
 	if not layout then
 		return self:close_sticky()
 	end

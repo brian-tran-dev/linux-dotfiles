@@ -35,12 +35,16 @@
 - `sa`: expand every folder.
 
 ## Sticky ancestor header
-- Follows the cursor row (not the top row of the window): once one of its folders is scrolled out above the window, a non-focusable floating window over the top of the tree shows all of that row's folders, outermost first, as one path: `src/page/app/customer/pay`. That includes folders still on screen, so the path is always complete. The file itself is not part of it (it is the cursor row).
-- Path text, not tree rows: folder names in `DiffViewStickyPath` (the directory colour), the slashes between them bold in `DiffViewStickySlash` (a different colour). Folder chains shown as one tree row (`src/components/ui/`) are separate names in the path.
-- A path wider than the tree wraps after a slash onto more rows, at most `sticky_max_lines` (default 3) and at most half the tree window; when it still does not fit, the outermost folders are dropped behind `…/` so the folders nearest the file stay. A single name wider than a row is cut over rows.
+- Follows the cursor row (not the top row of the window): once one of its folders is scrolled out above the window, a non-focusable floating window over the top of the tree shows all of that row's folders, outermost first, as one path ending with a slash like folder rows: `src/page/app/customer/pay/`. That includes folders still on screen, so the path is complete. The file itself is not part of it (it is the cursor row).
+- Path text, not tree rows: folder names in `DiffViewStickyPath` (the directory colour), the slashes bold in `DiffViewStickySlash` (a different colour). Folder chains shown as one tree row (`src/components/ui/`) are separate names in the path.
+- A path wider than the tree wraps after a slash onto more rows, at most `sticky_max_lines` (default 3) and at most half the tree window; when it still does not fit, the outermost folders are dropped behind `…/` so the folders nearest the file stay. A name wider than a whole row is cut over rows (it starts on the row it follows when a fair part of that row is left).
 - No header while every folder of the cursor row is on screen, or on a top-level row (no folders).
 - The last header row has an underline separator.
-- If the cursor would end up under the header: when the view scrolled down (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`), the cursor moves to the first row below the header; when the cursor moved up into it (`k`, `gg`), the tree scrolls back so the cursor row stays visible. (Scrolling back after a wheel step used to undo the step: the wheel stopped in the middle of the list.)
+- The header never covers the cursor, and `j` / `k` never make the list jump: a path taller than the rows above the cursor is shortened to those rows (outermost folders behind `…/`) instead of scrolling the list, and grows back to the whole path as the cursor moves away from the top. Only with the cursor on the first row does the header need room:
+  - the view scrolled down without the cursor (mouse wheel, `CTRL-E`, `CTRL-D`, `zt`) and left it there: the cursor moves to the first row below the header;
+  - the cursor moved up one row (`k`): the list scrolls back one row (one more than Neovim's own, on the press that brings the header in);
+  - the cursor jumped there (`gg`, `<leader>k`, a picked file): the list scrolls for the whole path.
+- Scrolling back after a wheel step used to undo the step (the wheel stopped in the middle of the list), and a header growing over the cursor used to scroll the list back several rows on one `k`.
 - The list does not scroll past its end: the last row stays at the bottom of the window (Neovim would otherwise let the wheel scroll it up to the top).
 - Updated on `WinScrolled` and `CursorMoved` of the tree window, in O(depth).
 - Closed together with the side menu (Ctrl+s, `:close`, or any other way the tree window goes away).
