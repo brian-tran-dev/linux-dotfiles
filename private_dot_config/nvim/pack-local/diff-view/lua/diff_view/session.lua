@@ -869,6 +869,22 @@ local function list_files(cb)
 	return status.working(root, cb)
 end
 
+--- The side menu's title: "Files (N)" / "Conflicts (N)", N the files in the tree,
+--- once the list is in; "History" for the log.
+local function side_title()
+	local title = KIND_TITLE[state.kind]
+	if state.kind ~= "log" and rt and rt.files then
+		return ("%s (%d)"):format(title, #rt.files)
+	end
+	return title
+end
+
+local function update_side_title()
+	if rt and rt.layout:side_open() then
+		rt.layout:winbar(rt.layout.side_win, 1, side_title())
+	end
+end
+
 local function apply_files(files, initial)
 	if not rt then
 		return
@@ -877,6 +893,7 @@ local function apply_files(files, initial)
 		mark_resolved(files)
 	end
 	rt.files = files
+	update_side_title()
 	marks.prune(rt.root, files)
 	local tree = require("diff_view.tree").build(files, {
 		flatten_dirs = opts().flatten_dirs,
@@ -1133,7 +1150,7 @@ function M.toggle_side(focus_only_open)
 		return
 	end
 	local win = rt.layout:open_side(side_buffer(), true)
-	rt.layout:winbar(win, 1, KIND_TITLE[state.kind])
+	rt.layout:winbar(win, 1, side_title())
 	if rt.tv then
 		rt.tv:set_win(win)
 	elseif rt.log then
@@ -1233,7 +1250,7 @@ local function show()
 		side_win = rt.layout:open_side(rt.tv.buf, false)
 		rt.tv:set_win(side_win)
 		map_common(rt.tv.buf, false)
-		rt.layout:winbar(side_win, 1, KIND_TITLE[state.kind])
+		rt.layout:winbar(side_win, 1, side_title())
 		message({ "Loading…" }, comparison_label())
 	end
 	if state.side_open == false then
@@ -1277,7 +1294,9 @@ local function show()
 		group = rt.group,
 		callback = function(ev)
 			local win = tonumber(ev.match)
-			if rt and win == rt.layout.side_win then
+			-- during teardown the tree buffer's deletion closes the side window: keep
+			-- the open / closed state save_state() recorded for the restore
+			if rt and not rt.closing and win == rt.layout.side_win then
 				remember_side_view()
 				rt.layout.side_win = nil
 				side_closed()
@@ -1296,7 +1315,9 @@ local function save_state()
 	end
 	if rt.tree and rt.tv then
 		state.expanded = rt.tree:expanded_state()
-		local idx = rt.tv:current()
+		-- with the side menu closed there is no tree cursor to read (current() would
+		-- give the first row): keep what select_node recorded, the item shown
+		local idx = rt.layout:side_open() and rt.tv:current()
 		if idx and rt.tree.nodes[idx] then
 			state.cursor_path = rt.tree.nodes[idx].path
 			state.cursor_kind = rt.tree.nodes[idx].kind

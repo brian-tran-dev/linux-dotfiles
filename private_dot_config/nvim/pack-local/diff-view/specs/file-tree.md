@@ -1,5 +1,8 @@
 # File tree (side menu)
 
+## Title
+- `[1] Files (N)` / `[1] Conflicts (N)`: N is the number of files in the tree (every file, whatever is collapsed); see [layout.md](layout.md) "Numbered panels".
+
 ## Rows
 - File row: indent, status letters (see [comparisons.md](comparisons.md)), file icon (mini.icons), name, then `+N −M` right-aligned. Renamed rows add `← old/path`.
 - Folder row: indent, expand arrow (`▾` / `▸`), folder icon, name, then the folder's total `+N −M`.

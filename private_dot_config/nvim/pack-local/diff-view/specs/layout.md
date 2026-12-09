@@ -8,6 +8,7 @@
 
 ## Numbered panels
 - Every panel's title starts with its number, e.g. `[1] Files`, `[2] src/app.ts`.
+- The tree's title also counts the files listed in it once the list has loaded: `[1] Files (12)`, `[1] Conflicts (3)` (resolved ones included). It follows the list: `:dnow`, `:dsingle`, `:dcmp`, `:dwork` and refreshes update it. `History` has no count.
 - `<leader>N` focuses panel N; `<leader>1` opens the side menu first if it is hidden.
 - Numbers by session and view:
   - `:diffCommit` single: 1 Files, 2 diff.

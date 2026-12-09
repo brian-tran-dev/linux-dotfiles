@@ -13,6 +13,8 @@
 ## `:diffToggle` — hide / restore
 - With a session shown: hides it. The session tab closes, you return to the tab you came from, and every session command and key is removed (including those attached to real file buffers).
 - With a session hidden: restores it exactly as left, in a new tab, then refreshes the file list (files may have changed meanwhile).
+  - The side menu comes back open or closed as it was. Hiding deletes the tree buffer, which closes its window: that close is not taken as you closing the menu.
+  - With the side menu closed, the item restored is the one the main area showed (there is no tree cursor to read then).
 - With no session in memory (fresh start or after `:dend`): shows the notification "No diff session".
 - Kept while hidden (small, in memory): session kind, comparison (working changes / `:dnow` / `:dcmp a b` / log file), view mode, side menu open or closed, expanded folders, current file or commit, cursor and scroll positions, marks.
 - Dropped while hidden to free memory: file contents, computed diffs, highlight caches, the `git cat-file` process. They are recomputed on restore.
