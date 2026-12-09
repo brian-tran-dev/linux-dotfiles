@@ -486,6 +486,34 @@ local function capture_pos()
 	}
 end
 
+-- Scroll `w` so its cursor sits on screen row `winline` (as far as the window allows),
+-- without moving the cursor.
+local function keep_row(w, winline)
+	if not winline then
+		return
+	end
+	api.nvim_win_call(w, function()
+		local row = api.nvim_win_get_cursor(w)[1]
+		winline = math.min(winline, api.nvim_win_get_height(w))
+		for _ = 1, 3 do
+			local d = vim.fn.winline() - winline
+			if d == 0 then
+				break
+			end
+			local v = vim.fn.winsaveview()
+			vim.cmd(("normal! %d%s"):format(math.abs(d), d > 0 and "\5" or "\25"))
+			-- no progress, or the scroll would move the cursor off its line: stop
+			if api.nvim_win_get_cursor(w)[1] ~= row then
+				vim.fn.winrestview(v)
+				break
+			end
+			if vim.deep_equal(v, vim.fn.winsaveview()) then
+				break
+			end
+		end
+	end)
+end
+
 -- Put a restored view back: the cursor line, followed through the changes when the
 -- file's text differs from the kept one (`now`: its lines as shown now), the same
 -- screen row, focus on the pane that had it.
@@ -504,27 +532,96 @@ local function restore_pos(view, pos, now)
 	if pos.pane then
 		api.nvim_set_current_win(w)
 	end
-	if pos.winline then
-		api.nvim_win_call(w, function()
-			local row = api.nvim_win_get_cursor(w)[1]
-			for _ = 1, 3 do
-				local d = vim.fn.winline() - pos.winline
-				if d == 0 then
-					break
-				end
-				local v = vim.fn.winsaveview()
-				vim.cmd(("normal! %d%s"):format(math.abs(d), d > 0 and "\5" or "\25"))
-				-- no progress, or the scroll would move the cursor off its line: stop
-				if api.nvim_win_get_cursor(w)[1] ~= row then
-					vim.fn.winrestview(v)
-					break
-				end
-				if vim.deep_equal(v, vim.fn.winsaveview()) then
-					break
-				end
-			end
-		end)
+	keep_row(w, pos.winline)
+end
+
+-- Where to land outside the session when it is hidden from inside: the diff's file as
+-- it is in the working tree (the log's file in :diffLog), at the diff's cursor line
+-- and column. `from`: the lines that line counts in when the diff shows another version
+-- than the file (a commit's), to follow it into the file; nil when the diff shows the
+-- file's own buffer.
+local function outside_target()
+	if not (rt and rt.view and rt.entry and rt.layout:valid()) then
+		return nil
 	end
+	local ok, line = pcall(rt.view.cursor_line, rt.view)
+	if not ok or not line then
+		return nil
+	end
+	local rel = state.kind == "log" and state.log_path or rt.entry.path
+	local abs = rt.root .. "/" .. rel
+	local st = uv.fs_stat(abs)
+	if not st or st.type ~= "file" then
+		return nil -- deleted, or a submodule
+	end
+	local from
+	if rt.view_kind == "diff" and not rt.shown_real then
+		-- without a new side (a deleted file) the line is on the old side
+		from = rt.shown_new or rt.shown_old
+	end
+	local cur = api.nvim_tabpage_get_win(rt.layout.tab)
+	local w = vim.tbl_contains(rt.layout:panes(), cur) and cur or primary_pane()
+	local col, winline = 0, nil
+	if w and api.nvim_win_is_valid(w) then
+		col = api.nvim_win_get_cursor(w)[2]
+		winline = api.nvim_win_call(w, vim.fn.winline)
+	end
+	return { abs = abs, line = line, col = col, winline = winline, from = from }
+end
+
+-- A window of the current tab to show a file in: one already showing it, else the
+-- current window, else the first plain file window. Never a float or a 'winfixbuf'
+-- window.
+local function landing_window(buf)
+	local function usable(w)
+		return api.nvim_win_get_config(w).relative == "" and not vim.wo[w].winfixbuf
+	end
+	local wins = api.nvim_tabpage_list_wins(0)
+	for _, w in ipairs(wins) do
+		if buf > 0 and api.nvim_win_get_buf(w) == buf and usable(w) then
+			return w
+		end
+	end
+	local cur = api.nvim_get_current_win()
+	if usable(cur) then
+		return cur
+	end
+	for _, w in ipairs(wins) do
+		if usable(w) and vim.bo[api.nvim_win_get_buf(w)].buftype == "" then
+			return w
+		end
+	end
+	return nil
+end
+
+-- Open the target's file (as :edit would: jump list, alternate file, autocmds) and put
+-- the cursor on its line, followed into the file's current text when needed.
+local function land(t)
+	local win = landing_window(vim.fn.bufnr(t.abs))
+	if not win then
+		return
+	end
+	api.nvim_set_current_win(win)
+	if vim.fn.bufnr(t.abs) ~= api.nvim_win_get_buf(win) then
+		if not pcall(vim.cmd.edit, vim.fn.fnameescape(t.abs)) then
+			return
+		end
+	else
+		vim.cmd("normal! m'")
+	end
+	local buf = api.nvim_win_get_buf(win)
+	local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+	local line = t.line
+	if t.from and #t.from > 0 and table.concat(t.from, "\n") ~= table.concat(lines, "\n") then
+		line = require("diff_view.engine").follow_line(t.from, lines, line)
+	end
+	line = math.max(1, math.min(line, #lines))
+	local col = math.max(0, math.min(t.col or 0, #(lines[line] or "") - 1))
+	api.nvim_win_set_cursor(win, { line, col })
+	api.nvim_win_call(win, function()
+		vim.cmd("normal! zz")
+	end)
+	keep_row(win, t.winline)
 end
 
 local function open_diff_view(entry, old, new, cursor)
@@ -565,6 +662,10 @@ local function open_diff_view(entry, old, new, cursor)
 	end
 	rt.view = view
 	rt.view_kind = "diff"
+	-- what the cursor line counts in (outside_target); the views hold these already
+	rt.shown_real = new ~= nil and new.buf ~= nil
+	rt.shown_new = new and new.lines
+	rt.shown_old = old and old.lines
 	apply_pane_options()
 	set_winbars(entry)
 	map_view_keys(view, "diff")
@@ -1848,7 +1949,13 @@ end
 
 function M.toggle()
 	if rt then
-		return M.hide()
+		-- hidden from inside: land on the diff's file and line in the tab you return to
+		local target = in_session() and outside_target() or nil
+		M.hide()
+		if target then
+			land(target)
+		end
+		return
 	end
 	if state then
 		return show()

@@ -22,7 +22,7 @@
   - `:diffCommit [work|now]` — `work` (the default): review everything not committed yet (staged, unstaged, untracked) against `HEAD`; `now`: the last commit (HEAD vs its parent). From the shell: `rv` (fish alias for `nvim -c 'DiffCommit now'`).
   - `:diffConflict` — resolve merge/rebase/cherry-pick conflicts.
   - `:diffLog` — history of the current file (follows renames), with the branches containing each commit.
-  - `:diffToggle` (`<leader>rv`, global) — hide / restore the session (keeps state and read marks); "No diff session" when there is none. Restoring comes back on the same file and line, with focus where it was; if you edited the file meanwhile, the line is followed through your changes (lines added above shift it, an edited line keeps the cursor on its new version, a deleted one moves it to the next line).
+  - `:diffToggle` (`<leader>rv`, global) — hide / restore the session (keeps state and read marks); "No diff session" when there is none. Hiding it from inside the diff leaves you on the file it showed, at the diff's line (`CTRL-O` goes back); for a commit's version the line is followed into the file as it is now. Restoring comes back on the same file and line, with focus where it was; if you edited the file meanwhile, the line is followed through your changes (lines added above shift it, an edited line keeps the cursor on its new version, a deleted one moves it to the next line).
   - `:DiffViewBuild` builds the Rust core; `:DiffViewInfo` shows the backend (Rust or Lua fallback) and the session.
 - Session-only commands (removed when the session is hidden or ended):
   - `:dend` end the session and forget everything; `:dview single|multiple`; `:dinfo` branch/commit info float.

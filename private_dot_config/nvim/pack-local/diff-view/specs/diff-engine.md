@@ -20,9 +20,9 @@
 7. Slide: blocks that could be placed at several positions are slid to the position preferred by git's indent heuristic (block boundaries at blank lines and at lower indentation).
 
 ## Following a line
-- `follow_line(old_lines, new_lines, lnum)`: where line `lnum` of the old text is in the new one, from one line diff (Rust, or the Lua fallback). Used when a hidden session is restored ([sessions.md](sessions.md)).
+- `follow_line(old_lines, new_lines, lnum)`: where line `lnum` of the old text is in the new one, from one line diff (Rust, or the Lua fallback). Used when a hidden session is restored, and when hiding lands on the file shown ([sessions.md](sessions.md)).
 - Before the first changed block: the same line. After a block: shifted by the lines it added minus those it removed. Inside a changed block: the new line it pairs with (the line edited in place), else the line at the same place in the block's new lines; a block that only deleted lines gives the line after them. Clamped to the new text; an empty old text gives line 1.
-- Runs once per restore, O(diff) plus a walk over the blocks; nothing is kept.
+- Runs once per restore or hide, O(diff) plus a walk over the blocks; nothing is kept.
 
 ## Line pairing inside a changed block
 - Similarity of an old and a new line: both lines' token ids are sorted, the shared count is found with two pointers (O(a+b)), score = 2·shared / (a+b).

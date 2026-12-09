@@ -1,5 +1,6 @@
 -- :diffToggle hide / restore puts the diff back where it was: the same file, the same
 -- line followed through changes made while hidden, the same screen row and focus.
+-- Hiding from inside the session lands on the diff's file and line in your tab.
 -- nvim --clean --headless -l pack-local/diff-view/tests/test_restore.lua
 local H = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/lib/helpers.lua")
 local api = vim.api
@@ -101,6 +102,22 @@ local function edit_a(fn)
 	end
 end
 
+-- hide from inside the session; where you land in your tab
+local function hide_here()
+	vim.cmd("DiffToggle")
+	local _, rt = st()
+	local c = api.nvim_win_get_cursor(0)
+	return {
+		hidden = rt == nil,
+		file = api.nvim_buf_get_name(0),
+		line = c[1],
+		col = c[2],
+		text = api.nvim_get_current_line(),
+		win = api.nvim_get_current_win(),
+		tab = api.nvim_get_current_tabpage(),
+	}
+end
+
 local function a_line(n)
 	return api.nvim_buf_get_lines(vim.fn.bufnr(repo .. "/a.lua"), n - 1, n, false)[1]
 end
@@ -114,6 +131,42 @@ H.test("single view: same file, line, screen row and focus", function()
 	H.check("same file and line", after.path == "a.lua" and after.line == 70, after)
 	H.check("focus back in the diff pane", after.pane == 1, after)
 	H.check("same screen row (not centred)", after.winline == before.winline, { before, after })
+end)
+
+H.test("hiding from inside: your tab shows the diff's file at the diff's line", function()
+	local origin = api.nvim_list_tabpages()[1]
+	local _, rt = st()
+	put(70)
+	api.nvim_win_set_cursor(0, { api.nvim_win_get_cursor(0)[1], 3 })
+	local out = hide_here()
+	H.check("hidden, back in your tab", out.hidden and out.tab == origin, out)
+	H.check("on a.lua line 70, same column", out.file == repo .. "/a.lua" and out.line == 70 and out.col == 3 and out.text == a_line(70), out)
+	H.check("one jump back (CTRL-O) to where you were", #vim.fn.getjumplist()[1] >= 1)
+	-- a window of your tab already shows the file: that one is used, the others stay
+	vim.cmd("vsplit")
+	vim.cmd.edit(repo .. "/b.lua")
+	local bwin = api.nvim_get_current_win()
+	local awin = vim.fn.win_getid(vim.fn.bufwinnr(repo .. "/a.lua"))
+	vim.cmd("DiffToggle")
+	H.check("restored", shown())
+	put(40)
+	out = hide_here()
+	H.check("landed in the window showing a.lua", out.win == awin and out.line == 40, { out, awin })
+	H.check("the other window still shows b.lua", api.nvim_buf_get_name(api.nvim_win_get_buf(bwin)) == repo .. "/b.lua")
+	-- hiding from another tab (not inside the session): nothing is opened or moved
+	vim.cmd("DiffToggle")
+	H.check("restored", shown())
+	put(90)
+	vim.cmd("tabnew")
+	local newtab = api.nvim_get_current_tabpage()
+	vim.cmd("DiffToggle")
+	H.check("from another tab: a.lua's window not moved to the diff's line", api.nvim_win_get_cursor(awin)[1] == 40, api.nvim_win_get_cursor(awin))
+	H.check("from another tab: b.lua's window untouched", api.nvim_buf_get_name(api.nvim_win_get_buf(bwin)) == repo .. "/b.lua")
+	vim.cmd(api.nvim_tabpage_get_number(newtab) .. "tabclose")
+	api.nvim_set_current_win(awin)
+	vim.cmd("only")
+	vim.cmd("DiffToggle")
+	H.check("restored", shown())
 end)
 
 H.test("single view: the line followed through edits made while hidden", function()
@@ -211,6 +264,21 @@ H.test(":dnow: a committed side that changed is followed too", function()
 		H.commit(repo, "third", "Bob", 1700002000)
 	end)
 	H.check("HEAD's version 3 lines longer above: line 83", after.path == "a.lua" and after.line == 83, after)
+	-- hiding from inside while the file has 2 more lines on top (unsaved): the diff's
+	-- line (HEAD's version) followed into the file
+	local buf = vim.fn.bufnr(repo .. "/a.lua")
+	api.nvim_buf_call(buf, function()
+		vim.cmd("silent edit!") -- the third commit's text (as on focus with 'autoread')
+	end)
+	api.nvim_buf_set_lines(buf, 0, 0, false, { "unsaved 1", "unsaved 2" })
+	local want = C[83]
+	local out = hide_here()
+	H.check("landed on HEAD's line 83 in the file: line 85", out.file == repo .. "/a.lua" and out.line == 85 and out.text == want, { out, want })
+	api.nvim_buf_call(buf, function()
+		vim.cmd("silent edit!")
+	end)
+	vim.cmd("DiffToggle")
+	H.check("restored", shown())
 end)
 
 H.test("log session: the same commit and line", function()
@@ -234,6 +302,11 @@ H.test("log session: the same commit and line", function()
 	local s1, rt1 = st()
 	H.check("same commit", s1.log_cursor == hash and rt1.entry.commit.hash == hash, { hash, s1.log_cursor })
 	H.check("same line and focus", after.line == 66 and after.pane == 1, after)
+	-- hiding from inside: the file as it is now, the older commit's line followed in
+	local out = hide_here()
+	H.check("landed on the file now: 'line 66' at 69", out.file == repo .. "/a.lua" and out.line == 69 and out.text == "line 66", out)
+	vim.cmd("DiffToggle")
+	H.check("restored", shown())
 	vim.cmd("DEnd")
 end)
 
@@ -286,6 +359,10 @@ H.test("conflict session: the line followed after resolving above it", function(
 	end)
 	local now = api.nvim_buf_get_lines(buf, after.line - 1, after.line, false)[1]
 	H.check("still on 'c 30' (4 lines up)", now == "c 30" and after.line == target - 4, { target, after, now })
+	local out = hide_here()
+	H.check("hiding from inside: on c.txt at 'c 30'", out.file == crepo .. "/c.txt" and out.text == "c 30", out)
+	vim.cmd("DiffToggle")
+	H.check("restored", shown())
 	vim.cmd("DEnd")
 end)
 
