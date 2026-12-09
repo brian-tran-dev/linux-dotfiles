@@ -389,24 +389,22 @@ function TV:_sticky_parts(idx)
 	return self:_path_parts(n.parent)
 end
 
---- Rows the header keeps: as many as the longest folder path in the tree needs at this
---- width (so it never changes height while the cursor moves), at most `cap`. Cached
---- per tree and width: O(folders × depth).
-function TV:_bar_rows(width, cap)
-	if self._bar_tree ~= self.tree or self._bar_width ~= width then
-		local h = 0
-		for i, n in ipairs(self.tree.nodes) do
+--- Whether the tree has a folder (the header is shown only then). Cached per tree.
+function TV:_has_dirs()
+	if self._dirs_tree ~= self.tree then
+		self._dirs_tree, self._dirs = self.tree, false
+		for _, n in ipairs(self.tree.nodes) do
 			if n.kind == "dir" then
-				h = math.max(h, #M.path_layout(self:_path_parts(i), width, math.huge).lines)
+				self._dirs = true
+				break
 			end
 		end
-		self._bar_tree, self._bar_width, self._bar_full = self.tree, width, h
 	end
-	return math.max(0, math.min(self._bar_full, cap))
+	return self._dirs
 end
 
---- Blank virtual rows above the first row, as many as the header has: at the top of
---- the list the header sits on them instead of hiding the first rows.
+--- Blank virtual rows above the first row: at the top of the list the header sits on
+--- them instead of hiding the first rows.
 function TV:_set_pad(rows)
 	if self._pad == rows then
 		return
@@ -440,13 +438,12 @@ function TV:_set_edge(win, e)
 	end)
 end
 
---- Show or update the header: always there (when the tree has folders), as tall as the
---- longest folder path, showing every folder of the cursor row (blank on a top-level
---- row). It never covers the cursor: it is a border the cursor stops at.
----   * the cursor moved up onto it (k, gg, a picked file): the list scrolls back so the
----     cursor is the first row below it (one row per k);
----   * the view was scrolled (wheel, CTRL-E, CTRL-D, zt) and left the cursor under it:
----     the cursor moves to the first row below it.
+--- Show or update the header: always there while the tree has folders, showing every
+--- folder of the cursor row (blank on a top-level row), as tall as that path needs (at
+--- least one row). It never covers the cursor: when the cursor ends up under it (k, a
+--- jump such as gg, or the header growing) the list scrolls by just the rows needed to
+--- bring the cursor out right below it; when the view was scrolled instead (wheel,
+--- CTRL-E, CTRL-D, zt) the cursor moves below it. Getting shorter only uncovers rows.
 function TV:update_sticky()
 	local win = self.win
 	if not (win and api.nvim_win_is_valid(win)) or not self.rows or #self.rows == 0 then
@@ -459,41 +456,64 @@ function TV:update_sticky()
 	-- rows of text: nvim_win_get_height counts the winbar ("[1] Files (N)") too, which
 	-- let the list scroll one row past its end (and jump back on the next k)
 	local height = vim.fn.getwininfo(win)[1].height
+	if not self:_has_dirs() or height < 2 then
+		self._last_top, self._last_edge, self._last_cur = nil, nil, nil
+		self:_set_pad(0)
+		return self:close_sticky()
+	end
 	local width = api.nvim_win_get_width(win)
 	local count = api.nvim_buf_line_count(self.buf)
-	local rows = self:_bar_rows(width, height - 1) -- the cursor needs a row below it
-	self:_set_pad(rows)
-	if rows < 1 then
-		self._last_top, self._last_edge, self._last_cur = nil, nil, nil
-		return self:close_sticky()
+	local cap = height - 1 -- the cursor needs a row below the header
+	local function needed(row)
+		local parts = self:_sticky_parts(self.rows[row])
+		local layout = parts and M.path_layout(parts, width, cap) or { lines = {}, hls = {}, segs = {} }
+		return math.max(1, #layout.lines), layout
+	end
+	-- the blank rows above row 1 shown now (at the top of the list)
+	local function fill()
+		local v = api.nvim_win_call(win, vim.fn.winsaveview)
+		return v.topline == 1 and v.topfill or 0
 	end
 	local top = self:_clamp_scroll(win, vim.fn.line("w0", win), height)
 	local e = self:_edge(win)
 	local cur = api.nvim_win_get_cursor(win)[1]
+	local h = needed(cur)
+	-- as many blank rows above row 1 as the header needs, and never fewer than are shown
+	-- (dropping shown ones would move the first rows up)
+	self:_set_pad(math.max(h, fill()))
 	local last_top, last_e, last_cur = self._last_top, self._last_edge, self._last_cur
 	-- the first row moved down without the cursor, or dragging it along (wheel, CTRL-E,
 	-- CTRL-D, zt). Anything else keeps the cursor: it moved itself, a resize, or the
 	-- blank rows above row 1 were hidden by a restored view (they are shown again)
 	local view_scroll = last_top ~= nil and top > last_top and (cur == last_cur or (last_cur or 0) < top)
-	-- arrived at the top of the list (gg, a restored view, the first render): show all of
-	-- the blank rows above row 1, so the header hides none of the first rows. Scrolling
-	-- down into them (CTRL-E, the wheel) is left as it is.
-	if (last_e == nil or e < last_e) and e <= 1 and e > 1 - rows then
-		self:_set_edge(win, 1 - rows)
+	-- arrived at the top of the list (gg, a restored view, the first render): show the
+	-- blank rows the header needs above row 1, so it hides none of the first rows.
+	-- Scrolling down into them (CTRL-E, the wheel) is left as it is.
+	if (last_e == nil or e < last_e) and e <= 1 and e > 1 - h then
+		self:_set_edge(win, 1 - h)
 		e = self:_edge(win)
 	end
-	if cur < e + rows then
-		if view_scroll and e + rows <= count then
-			api.nvim_win_set_cursor(win, { e + rows, 0 })
-		else
-			self:_set_edge(win, cur - rows)
+	for _ = 1, 6 do
+		if cur >= e + h then
+			break
 		end
-		e = self:_edge(win)
-		cur = api.nvim_win_get_cursor(win)[1]
+		if view_scroll and e + h <= count then
+			cur = e + h
+			api.nvim_win_set_cursor(win, { cur, 0 })
+			h = needed(cur) -- that row's path may need more rows
+			self:_set_pad(math.max(h, fill()))
+		else
+			self:_set_edge(win, cur - h)
+			e = self:_edge(win)
+		end
 	end
+	local shown = fill()
+	self:_set_pad(math.max(h, shown))
 	self._last_top, self._last_edge, self._last_cur = vim.fn.line("w0", win), e, cur
-	local parts = self:_sticky_parts(self.rows[cur])
-	local layout = parts and M.path_layout(parts, width, rows) or { lines = {}, hls = {}, segs = {} }
+	-- at the top of the list the header covers every blank row shown above row 1: one it
+	-- got shorter over keeps a blank header row instead of the list moving up
+	local rows = math.max(h, shown)
+	local _, layout = needed(cur)
 	for i = #layout.lines + 1, rows do
 		layout.lines[i], layout.hls[i], layout.segs[i] = " ", {}, {}
 	end
@@ -624,8 +644,8 @@ function TV:click(line, col, row)
 		-- it is a folder from the header, scrolled out above: then just below it)
 		local keep_row = self.row_of[keep]
 		if keep_row then
-			self:_set_edge(win, math.min(edge, keep_row - (self._pad or 0)))
-			self:update_sticky()
+			self:_set_edge(win, math.min(edge, keep_row - 1))
+			self:update_sticky() -- brings the folder out below the header
 		end
 		return
 	end

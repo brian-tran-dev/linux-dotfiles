@@ -263,7 +263,7 @@ H.test("sticky header: the cursor row's folders as a path", function()
 	vim.cmd("silent! only")
 end)
 
-H.test("sticky header: always the whole path, a border k scrolls at", function()
+H.test("sticky header: the whole path, as tall as it needs; the cursor scrolled out from under it", function()
 	-- a path that needs two header rows in 35 columns: lib/very_long_folder_name/ +
 	-- another_long_folder_name/third/
 	local files = {}
@@ -307,18 +307,28 @@ H.test("sticky header: always the whole path, a border k scrolls at", function()
 	-- j away from the border: the list stays
 	s = move(16)
 	H.check("j: not scrolled", s.top == 13 and s.cur == 16 and vim.deep_equal(s.rows, FULL), s)
-	-- the height is the longest path's: a shorter one leaves its last row blank, so k into
-	-- a deeper folder still scrolls one row
+	-- k onto a row whose path needs one more row, from right below the header: the cursor
+	-- lands on the second row from the bottom of the taller header, so two rows of scroll
+	local LONG2 = { " lib/very_long_folder_name/", " another_long_folder_name/" }
+	api.nvim_win_set_cursor(win, { 46, 0 })
+	vim.fn.winrestview({ topline = 45 })
+	tv:update_sticky()
+	s = state()
+	H.check("one-row path: one-row header", s.top == 45 and s.cur == 46 and vim.deep_equal(s.rows, { " lib/very_long_folder_name/" }), s)
+	s = move(45)
+	H.check("k under the taller header: scrolled until the cursor is out (two rows)", s.top == 43 and s.cur == 45 and vim.deep_equal(s.rows, LONG2), s)
+	-- shorter again (j): rows are uncovered, the list stays
+	s = move(46)
+	H.check("j to a shorter path: not scrolled", s.top == 43 and vim.deep_equal(s.rows, { " lib/very_long_folder_name/" }), s)
+	-- from a row below the header: the taller header covers only the cursor's row: one row
 	api.nvim_win_set_cursor(win, { 46, 0 })
 	vim.fn.winrestview({ topline = 44 })
 	tv:update_sticky()
-	s = state()
-	H.check("shorter path: same height", s.top == 44 and vim.deep_equal(s.rows, { " lib/very_long_folder_name/", " " }), s)
 	s = move(45)
-	H.check("k into a longer path: one row", s.top == 43 and s.cur == 45 and vim.deep_equal(s.rows, { " lib/very_long_folder_name/", " another_long_folder_name/" }), s)
-	-- top-level rows keep the same height too
+	H.check("k under the bottom row of the taller header: one row", s.top == 43 and s.cur == 45 and vim.deep_equal(s.rows, LONG2), s)
+	-- a top-level row: one blank row
 	s = move(47)
-	H.check("top-level row: blank rows", vim.deep_equal(s.rows, { " ", " " }), s)
+	H.check("top-level row: one blank row", vim.deep_equal(s.rows, { " " }), s)
 	-- a jump up onto the first row (gg, <leader>k, a picked file): room for the whole path
 	api.nvim_win_set_cursor(win, { 40, 0 })
 	vim.fn.winrestview({ topline = 35 })
@@ -333,6 +343,39 @@ H.test("sticky header: always the whole path, a border k scrolls at", function()
 	tv:update_sticky()
 	s = state()
 	H.check("view scrolled: the cursor goes below the header", s.top == 25 and s.cur == 27 and vim.deep_equal(s.rows, FULL), s)
+	-- the top of the list: the header sits on blank rows above row 1
+	local function view()
+		local v = vim.fn.winsaveview()
+		return { top = v.topline, fill = v.topfill, cur = v.lnum, rows = sticky_text(tv) }
+	end
+	api.nvim_win_set_cursor(win, { 2, 0 }) -- another_long_folder_name/: lib/very_long_folder_name/
+	vim.fn.winrestview({ topline = 1, topfill = 0 })
+	tv:update_sticky()
+	local v = view()
+	H.check("top: one blank row above row 1 for a one-row header", v.top == 1 and v.fill == 1 and #v.rows == 1, v)
+	-- j into a two-row path: the header grows over row 1 (the cursor is not under it)
+	api.nvim_win_set_cursor(win, { 3, 0 })
+	tv:update_sticky()
+	v = view()
+	H.check("top: growing over row 1, not scrolled", v.top == 1 and v.fill == 1 and v.cur == 3 and #v.rows == 2, v)
+	-- k back to the one-row path: the list does not move up; the header keeps a blank row
+	api.nvim_win_set_cursor(win, { 2, 0 })
+	tv:update_sticky()
+	v = view()
+	H.check("top: shorter path, nothing moves", v.top == 1 and v.fill == 1 and vim.deep_equal(v.rows, { " lib/very_long_folder_name/" }), v)
+	-- gg from below: the header gets all the blank rows it needs, row 1 stays visible
+	api.nvim_win_set_cursor(win, { 30, 0 })
+	vim.fn.winrestview({ topline = 25 })
+	tv:update_sticky()
+	api.nvim_win_set_cursor(win, { 3, 0 })
+	vim.fn.winrestview({ topline = 1, topfill = 0 })
+	tv:update_sticky()
+	v = view()
+	H.check("top, arrived with a two-row path: two blank rows above row 1", v.top == 1 and v.fill == 2 and #v.rows == 2, v)
+	api.nvim_win_set_cursor(win, { 2, 0 })
+	tv:update_sticky()
+	v = view()
+	H.check("then a one-row path: the header keeps the shown blank rows", v.top == 1 and v.fill == 2 and #v.rows == 2 and v.rows[2] == " ", v)
 	tv:destroy()
 	vim.cmd("silent! only")
 end)

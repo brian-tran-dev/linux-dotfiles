@@ -289,7 +289,7 @@ H.test("j / k through the tree: no jumps, k scrolls at the header (title strip, 
 		]])
 	end
 	local prev = snap()
-	local bad, strip_scrolled, max_sticky = {}, false, 0
+	local bad, strip_scrolled, max_sticky, grew_out = {}, false, 0, false
 	local function press(key)
 		c.input(key)
 		local s = snap()
@@ -308,6 +308,9 @@ H.test("j / k through the tree: no jumps, k scrolls at the header (title strip, 
 		if s.cur ~= want or not ok_scroll or s.cur < s.top + s.sticky then
 			bad[#bad + 1] = { key = key, before = prev, after = s }
 		end
+		if key == "k" and s.sticky > prev.sticky and d < -1 then
+			grew_out = true -- the header grew over the cursor: scrolled out by more than one row
+		end
 		if s.strip ~= prev.strip and s.top > 1 then
 			strip_scrolled = true
 		end
@@ -323,6 +326,7 @@ H.test("j / k through the tree: no jumps, k scrolls at the header (title strip, 
 	H.check("every j / k: the cursor moves one row, j scrolls at most one row, k only at the header's border, the header never over the cursor", #bad == 0, bad[1])
 	H.check("the title strip opened or closed with the tree scrolled", strip_scrolled)
 	H.check("a wrapped sticky path was shown", max_sticky >= 2, max_sticky)
+	H.check("a k press brought the cursor out from under a header that grew", grew_out)
 	c.stop()
 end)
 
