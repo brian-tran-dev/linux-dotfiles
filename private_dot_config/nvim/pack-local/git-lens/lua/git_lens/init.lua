@@ -49,6 +49,8 @@ M.config = vim.deepcopy(defaults)
 ---@field cur_row? integer 0-based row holding the current-line mark
 ---@field cur_win? integer window the current-line mark was rendered for
 ---@field cur_mark? integer extmark id of the current-line mark
+---@field lead_win? integer window whose sideways scroll the marks' indentation follows
+---@field leftcol table<integer, integer> window -> sideways scroll the marks were placed for
 ---@field remap fun() debounced remap
 ---@field check fun() debounced HEAD check
 ---@field close fun() closes both debounce timers
@@ -94,8 +96,72 @@ local function block_commit(b, sr, er)
 	return best
 end
 
-local function vline(text, hl)
-	return { { { text, hl } } }
+----------------------------------------------------------------------------------------
+-- Indentation before the text (specs/display-format.md "Placement")
+----------------------------------------------------------------------------------------
+
+-- indent-blankline's namespace once that plugin has made it (its guides are copied).
+local ibl_ns
+local function guides_ns()
+	if not ibl_ns then
+		ibl_ns = api.nvim_get_namespaces()["indent_blankline"]
+	end
+	return ibl_ns
+end
+
+--- Chunks that put the blame text over the code of `row` as `win` shows it: the row's
+--- indentation minus what is scrolled off to the left (the text stays pinned to the
+--- left edge once the indentation has scrolled past), carrying the indent guides
+--- indent-blankline draws on that row. Those are already cut to the scrolled view
+--- (one chunk per cell from the left edge), and a blank row's guides count too.
+---@return table[] chunks
+local function lead(buf, row, win)
+	local indent, leftcol, room = 0, 0, math.huge
+	local function read()
+		indent = vim.fn.indent(row + 1)
+		leftcol = vim.fn.winsaveview().leftcol
+	end
+	if win and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+		api.nvim_win_call(win, read)
+		room = api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+	else
+		api.nvim_buf_call(buf, function()
+			indent = vim.fn.indent(row + 1)
+		end)
+	end
+	local guides = {}
+	local ns = guides_ns()
+	if ns then
+		for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, 0 }, { details = true })) do
+			local d = m[4]
+			if d.virt_text and d.virt_text_pos == "overlay" and #d.virt_text > #guides then
+				guides = d.virt_text
+			end
+		end
+	end
+	-- keep at least 20 cells of the text in view
+	local n = math.min(math.max(indent - leftcol, #guides), math.max(room - 20, 0))
+	local out = {}
+	for i = 1, n do
+		local g = guides[i]
+		out[i] = g and { g[1], g[2] } or { " " }
+	end
+	return out
+end
+
+--- Virtual lines for `entries` ({ text, hl } each) placed above `row`.
+local function vlines(buf, row, win, entries)
+	local before = lead(buf, row, win)
+	local out = {}
+	for i, e in ipairs(entries) do
+		local line = {}
+		for k, c in ipairs(before) do
+			line[k] = { c[1], c[2] }
+		end
+		line[#line + 1] = e
+		out[i] = line
+	end
+	return out
 end
 
 local function place(buf, ns, row, lines, id)
@@ -122,7 +188,8 @@ local function place_block_mark(buf, st, row)
 		return
 	end
 	local text = format.text(sha, st.blame.commits[sha])
-	st.block_marks[row] = place(buf, ns_block, row, vline(text, "GitLensBlock"), st.block_marks[row])
+	local lines = vlines(buf, row, st.lead_win, { { text, "GitLensBlock" } })
+	st.block_marks[row] = place(buf, ns_block, row, lines, st.block_marks[row])
 end
 
 --- True when the mapped blame matches the buffer text. Otherwise rows are stale
@@ -154,6 +221,7 @@ local function render_blocks(buf, win)
 	local pad = math.floor((bot - top + 1) * M.config.margin)
 	top = math.max(0, top - pad)
 	bot = math.min(api.nvim_buf_line_count(buf) - 1, bot + pad)
+	st.lead_win = win
 	local cov = st.covered[win]
 	local ranges
 	if not cov then
@@ -182,6 +250,89 @@ local function render_blocks(buf, win)
 	end
 end
 
+--- (Re)place the current-line mark on st.cur_row for st.cur_win. Returns its
+--- virtual lines, nil when that row has no blame (the mark is removed).
+local function place_current(buf, st)
+	local row = st.cur_row
+	local sha = st.blame.lines[row + 1]
+	if not sha then
+		if st.cur_mark then
+			api.nvim_buf_del_extmark(buf, ns_cur, st.cur_mark)
+			st.cur_mark = nil
+		end
+		return nil
+	end
+	local entries = {}
+	local bsha = st.block_sha[row]
+	if bsha and bsha ~= sha then
+		entries[#entries + 1] = { format.text(bsha, st.blame.commits[bsha]), "GitLensBlock" }
+	end
+	entries[#entries + 1] = { format.text(sha, st.blame.commits[sha]), "GitLensCurrent" }
+	local lines = vlines(buf, row, st.cur_win, entries)
+	st.cur_mark = place(buf, ns_cur, row, lines, st.cur_mark)
+	return lines
+end
+
+--- Place again every mark of `buf` (same rows, same ids) for a new indentation: the
+--- window scrolled sideways, or indent-blankline redrew the guides they carry.
+---@param rows? table<integer, true> only these rows (nil: all)
+local function relead(buf, rows)
+	local st = state[buf]
+	if not st or not ready(buf, st) then
+		return
+	end
+	for row in pairs(st.block_marks) do
+		if not rows or rows[row] then
+			place_block_mark(buf, st, row)
+		end
+	end
+	if st.cur_row and st.cur_mark and (not rows or rows[st.cur_row]) then
+		place_current(buf, st)
+	end
+end
+
+-- Rows whose guides indent-blankline redrew, per buffer, placed again once it is done.
+local guide_rows = {} ---@type table<integer, table<integer, true>>
+local guide_flush = false
+
+--- indent-blankline hook: called for each row it draws, before setting its marks.
+local function on_guides(buf, row)
+	local st = state[buf]
+	if not st or not (st.block_marks[row] or st.cur_row == row) then
+		return
+	end
+	guide_rows[buf] = guide_rows[buf] or {}
+	guide_rows[buf][row] = true
+	if not guide_flush then
+		guide_flush = true
+		vim.schedule(function()
+			guide_flush = false
+			local todo = guide_rows
+			guide_rows = {}
+			for b, rows in pairs(todo) do
+				if api.nvim_buf_is_valid(b) then
+					relead(b, rows)
+				end
+			end
+		end)
+	end
+end
+
+local ibl_hooked = false
+local function hook_guides()
+	if ibl_hooked then
+		return
+	end
+	local ok, hooks = pcall(require, "ibl.hooks")
+	if ok and hooks.register and hooks.type and hooks.type.VIRTUAL_TEXT then
+		ibl_hooked = true
+		hooks.register(hooks.type.VIRTUAL_TEXT, function(_, buf, row, virt_text)
+			on_guides(buf, row)
+			return virt_text
+		end)
+	end
+end
+
 --- Render the current-line mark for the window's cursor. O(1) apart from extmark
 --- calls; nothing to do while the cursor stays on the same row of the same window.
 local function render_current(buf, win)
@@ -194,27 +345,15 @@ local function render_current(buf, win)
 		return
 	end
 	local prev = st.cur_row
-	st.cur_row, st.cur_win = row, win
+	st.cur_row, st.cur_win, st.lead_win = row, win, win
 	if prev and prev ~= row then
 		place_block_mark(buf, st, prev) -- restore a header hidden by the previous cursor line
 	end
 	remove_block_mark(buf, st, row)
-
-	local sha = st.blame.lines[row + 1]
-	if not sha then
-		if st.cur_mark then
-			api.nvim_buf_del_extmark(buf, ns_cur, st.cur_mark)
-			st.cur_mark = nil
-		end
+	local lines = place_current(buf, st)
+	if not lines then
 		return
 	end
-	local lines = {}
-	local bsha = st.block_sha[row]
-	if bsha and bsha ~= sha then
-		lines[#lines + 1] = { { format.text(bsha, st.blame.commits[bsha]), "GitLensBlock" } }
-	end
-	lines[#lines + 1] = { { format.text(sha, st.blame.commits[sha]), "GitLensCurrent" } }
-	st.cur_mark = place(buf, ns_cur, row, lines, st.cur_mark)
 
 	-- Virtual lines above the window's top line are hidden unless topfill shows them.
 	if vim.fn.line("w0", win) == row + 1 then
@@ -374,7 +513,8 @@ local function attach(buf)
 	if state[buf] or not eligible(buf) then
 		return
 	end
-	local st = { check_seq = 0, load_seq = 0, procs = {}, blocks = {}, block_marks = {}, block_sha = {}, covered = {} }
+	hook_guides() -- indent-blankline may have loaded after setup
+	local st = { check_seq = 0, load_seq = 0, procs = {}, blocks = {}, block_marks = {}, block_sha = {}, covered = {}, leftcol = {} }
 	local close_remap, close_check, _
 	st.remap, _, close_remap = util.debounce(M.config.debounce_ms, function()
 		remap(buf)
@@ -505,8 +645,20 @@ local function create_autocmds()
 				local win = tonumber(key)
 				if win and api.nvim_win_is_valid(win) then
 					local buf = api.nvim_win_get_buf(win)
-					if state[buf] then
+					local st = state[buf]
+					if st then
 						render_blocks(buf, win)
+						-- sideways: the text keeps over the code (or pinned to the left edge)
+						local leftcol = vim.v.event[key].leftcol ~= 0 and api.nvim_win_call(win, function()
+							return vim.fn.winsaveview().leftcol
+						end) or st.leftcol[win]
+						if leftcol ~= st.leftcol[win] then
+							st.leftcol[win] = leftcol
+							st.lead_win = win
+							if st.cur_win == win or not st.cur_win then
+								relead(buf)
+							end
+						end
 					end
 				end
 			end
@@ -546,6 +698,7 @@ function M.setup(opts)
 	M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
 	set_highlights()
 	create_autocmds()
+	hook_guides()
 	-- Also defined in plugin/; repeated here so it exists however the plugin was loaded.
 	api.nvim_create_user_command("GitLensToggle", M.toggle, { desc = "Toggle git blame virtual lines", force = true })
 	api.nvim_create_autocmd("ColorScheme", { group = augroup, callback = set_highlights })
@@ -605,11 +758,16 @@ function M._debug(buf)
 			return out
 		end
 		for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
-			local texts = {}
+			local texts, leads = {}, {}
 			for _, vl in ipairs(m[4].virt_lines or {}) do
-				texts[#texts + 1] = vl[1][1]
+				texts[#texts + 1] = vl[#vl][1]
+				local before = {}
+				for k = 1, #vl - 1 do
+					before[k] = vl[k][1]
+				end
+				leads[#leads + 1] = table.concat(before)
 			end
-			out[#out + 1] = { row = m[2], lines = texts }
+			out[#out + 1] = { row = m[2], lines = texts, leads = leads, chunks = m[4].virt_lines }
 		end
 		table.sort(out, function(a, b)
 			return a.row < b.row
@@ -620,6 +778,6 @@ function M._debug(buf)
 end
 
 --- For tests and benchmarks: handlers normally driven by autocmds.
-M._internal = { render_blocks = render_blocks, render_current = render_current, remap = remap, check = check }
+M._internal = { render_blocks = render_blocks, render_current = render_current, remap = remap, check = check, relead = relead }
 
 return M

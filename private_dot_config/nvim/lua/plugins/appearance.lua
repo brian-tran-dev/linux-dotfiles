@@ -14,7 +14,13 @@ vim.g.sonokai_style = "shusia"
 vim.cmd.colorscheme("sonokai")
 
 -- Indent guides -------------------------------------------------------------
-require("ibl").setup()
+-- 'list' is on for the « / » markers with tabs shown as blanks (init.lua): give tabs
+-- the guide character, else ibl would draw listchars' blank tab. No underline on the
+-- first and last line of the scope; its guide is still highlighted.
+require("ibl").setup({
+	indent = { tab_char = "▎" },
+	scope = { show_start = false, show_end = false },
+})
 
 -- Symbols outline (also feeds the lualine breadcrumb) -----------------------
 require("aerial").setup({

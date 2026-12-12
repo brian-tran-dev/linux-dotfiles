@@ -22,5 +22,6 @@
 - `git_lens_spec.lua` — temporary repo with two authors: headers, current-line text, dedupe, uncommitted edits, toggle, cache encoding, non-git files.
 - `blame_spec.lua` — `--incremental` parser equals the porcelain mapping (several commits, rename, boundary lines, no final newline); load, hardened argv, cache by (HEAD, path), damaged entries; remap unit cases and remap equals `git blame --contents` on 32 edits (with and without a final newline).
 - `refresh_spec.lua` — no process on edits; remap through insert/delete/change/undo; re-blame on `FocusGained`/`BufWritePost`/`BufEnter` after a commit; non-repo and untracked files spawn nothing on edits; superseded load killed and ignored; no stale header rows; `max_lines` growth; detach closes timers; enable attaches only shown buffers.
+- `indent_spec.lua` — text at the indentation (cursor line, method header, top level, blank line), sideways scroll (shrinks, then pinned), narrow window cap; with indent-blankline installed: its guides and highlights copied, its redraws followed through the hook, its cut on sideways scroll.
 - `blocks_spec.lua` — binary-search block search and scroll coverage equal the previous full walk (generated C and Lua, plugin sources).
 - `lib/helpers.lua` — shared setup (runtimepath, checks, throwaway repos, `vim.system` spy).

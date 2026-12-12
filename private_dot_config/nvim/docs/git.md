@@ -7,7 +7,7 @@
 - Blame as virtual lines, IDE code-lens style: `author, relative time • commit summary` (no hash).
 - One line above each function/class/method with its most recent change (treesitter; no headers without a parser).
 - One line above the cursor line with that line's blame; hidden duplicate when the block header is the same commit.
-- Lines start at the first code column and do not scroll horizontally.
+- Lines start at the indentation of the code below them, with the indent guides running through them (copied from indent-blankline, scope colour included). Scrolled sideways they stay over the code until the indentation scrolls past, then stay pinned at the left edge.
 - Unsaved edits show `You • Uncommitted changes`.
 - Blames the committed file once per HEAD commit (local git only: no prompts, no network, no locks); edits are mapped onto that blame inside Neovim, so typing never runs git.
 - HEAD is re-checked on `BufEnter`, `FocusGained` and save; files outside a repo or untracked run no git on edits.

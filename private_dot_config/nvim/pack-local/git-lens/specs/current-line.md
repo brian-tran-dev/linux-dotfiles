@@ -2,6 +2,7 @@
 
 ## Behavior
 - A virtual line above the cursor line shows who last changed that line, when, and the commit summary.
+- It starts at the cursor line's indentation, with the indent guides running through it; followed on sideways scroll (see [display-format.md](display-format.md) "Placement").
 - Updates on `CursorMoved` using an O(1) lookup in the mapped blame (no git call).
 - The mark is moved with its extmark id (no namespace clear, so the cost does not grow with other extmarks in the buffer); horizontal moves on the same row of the same window do nothing.
 - Lines with unsaved or uncommitted changes show `You • Uncommitted changes`.

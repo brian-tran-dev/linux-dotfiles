@@ -13,6 +13,7 @@ What is configured in this Neovim setup and how it behaves.
 - [diagnostics.md](diagnostics.md) — diagnostic display and navigation keymaps.
 - [keymaps.md](keymaps.md) — leader, which-key groups and general keymaps.
 - [appearance.md](appearance.md) — theme, transparency, statusline, indent guides, focus mode, smooth scrolling.
+- [scrollbar.md](scrollbar.md) — own scrollbar with diagnostic, git, search and cursor marks (Kitty images or block characters).
 - [colors.md](colors.md) — color-hl and built-in LSP document colors.
 - [hover.md](hover.md) — pretty-hover LSP documentation float.
 - [git.md](git.md) — gitsigns, git-lens blame lines, diff-view (diffs, conflicts, file history).

@@ -1,0 +1,35 @@
+# Behavior
+
+## Where
+- Every normal file window (`buftype` empty or `help`) gets a bar, and every window that sets `vim.w.scrollbar = true` (diff-view sets it on its diff panes, whose buffers are scratch buffers).
+- No bar in floats, terminals, pickers, prompt / quickfix / other special buffers, the diff-view file tree, or filetypes in `exclude_filetypes` (dashboards). `vim.w.scrollbar = false` or `vim.b.scrollbar = false` turns it off for one window or buffer.
+- No bar in windows lower than `min_height` rows or narrower than `min_width` columns.
+- The bar is a one-column float over the window's last text column, from the first text row (under a winbar) to the last. It moves and resizes with its window.
+
+## When
+- Shown while the text does not fit the window: hidden when every row is in view and nothing is scrolled off the top; back as soon as the text grows or the window shrinks.
+- Always visible while shown (no fading when idle).
+- Visual only: the float is not focusable and takes no mouse input (`mouse = false`), so clicks and scrolling go to the window under it. `:windo` and `<C-w>w` skip it.
+
+## Lifecycle
+- One bar per window, created on first need, closed with its window (`WinClosed`). A bar closed by someone else (`:only`, `:fclose`) is drawn again.
+- A float must never outlive the window it is tied to: Neovim 0.12 crashes drawing such a float (tested after every test in `tests/test_scrollbar.lua`).
+- Windows in other tabs keep their bars; they are brought up to date when their tab is entered.
+- Other code that counts windows sees the bars as floats (`relative ~= ""`): diff-view's "last window" check counts normal windows only.
+
+## Commands and keys
+- `:ScrollbarToggle` and `<leader>ts`: hide every bar / show them again.
+- `:ScrollbarInfo`: on or off, how many bars are shown, and the renderer (Kitty images, or block characters with the reason).
+
+## Options
+- `enabled` (true): start shown.
+- `renderer` ("auto"): `"auto"` uses Kitty images when the terminal supports them (detected once, shared with diff-view), `"kitty"` trusts the terminal without asking, `"cells"` always uses block characters.
+- `kitty_cell_px` (nil): cell size `{ w, h }` in pixels when the terminal does not report one.
+- `marks` ({ diagnostics, git, search, cursor } all true): which marks to show.
+- `exclude_filetypes`: alpha, dashboard, snacks_dashboard, ministarter, starter.
+- `min_height` (4), `min_width` (12): smaller windows get no bar.
+- `max_fps` (30): image redraws per second at most; block characters redraw at once.
+
+## Tests
+- `tests/test_scrollbar.lua`: thumb maths, cell layout, image lanes and raster, bar placement (last column, under a winbar, see-through, not focusable), thumb following the view, hidden when it fits and back when it grows, folds counting one row, exclusions and the opt-in, closing with its window, re-created after `:only`, `:q` in a tab, diagnostics / search / `:nohlsearch` marks, smartcase, capped and sliced search, toggle, the image renderer (placeholders only on drawn rows, alternating ids, nothing re-sent when unchanged, images deleted), and the composed screen through a UI client (`tests/lib/screen.lua`): the cursor mark with the thumb colour behind it, exact thumb colour, `»` showing through a blank bar row.
+- `tests/test_perf.lua`: time budgets for the hot paths, with and without `wrap` (see geometry.md).

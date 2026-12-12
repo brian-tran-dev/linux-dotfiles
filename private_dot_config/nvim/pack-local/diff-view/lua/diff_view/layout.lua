@@ -109,6 +109,7 @@ end
 ---@param win integer
 ---@param shape? string
 function L:pane_options(win, shape)
+	vim.w[win].scrollbar = true -- show the scrollbar (pack-local/scrollbar) on diff panes
 	set_wo(win, {
 		number = true,
 		signcolumn = "auto",
@@ -183,8 +184,14 @@ end
 
 function L:close_side()
 	if self.side_win and api.nvim_win_is_valid(self.side_win) then
-		-- never close the last window of the tab
-		if #api.nvim_tabpage_list_wins(self.tab) > 1 then
+		-- never close the last window of the tab (floats, e.g. scrollbars, do not count)
+		local normal = 0
+		for _, w in ipairs(api.nvim_tabpage_list_wins(self.tab)) do
+			if api.nvim_win_get_config(w).relative == "" then
+				normal = normal + 1
+			end
+		end
+		if normal > 1 then
 			api.nvim_win_close(self.side_win, true)
 		end
 	end

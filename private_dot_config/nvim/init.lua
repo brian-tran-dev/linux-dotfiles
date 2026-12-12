@@ -38,6 +38,11 @@ opt.expandtab = false
 opt.tabstop = 4
 opt.shiftwidth = 4
 opt.wrap = false
+-- 'list' only for the markers of a view scrolled sideways: « on lines with text hidden
+-- on the left (the first indent guide is scrolled off then), » on lines going on past
+-- the right edge. Tabs stay blank.
+opt.list = true
+opt.listchars = "tab:  ,precedes:«,extends:»"
 opt.showtabline = 0
 opt.scrolloff = 0
 opt.smoothscroll = true

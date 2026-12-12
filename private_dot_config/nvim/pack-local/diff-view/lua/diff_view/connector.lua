@@ -3,7 +3,7 @@
 --
 -- Two renderers (specs/multi-view.md "Connector drawing"):
 --   kitty  anti-aliased Bézier ribbons drawn as an image (ribbon.lua) and shown through
---          Kitty graphics Unicode placeholders (kitty.lua), when the terminal supports it;
+--          Kitty graphics Unicode placeholders (pack_local.kitty through kitty.lua), when the terminal supports it;
 --   cells  edges follow an S-curve (3t² − 2t³), drawn with full / upper / lower half blocks.
 -- Only blocks visible in either pane are drawn.
 local api = vim.api
@@ -232,7 +232,7 @@ function M.new(o)
 		end,
 	})
 	-- image renderer: new colours, a resize, or a terminal that may have dropped images
-	-- (a font size change that keeps the rows and columns: kitty.lua re-checks it)
+	-- (a font size change that keeps the rows and columns: pack_local.kitty re-checks it)
 	api.nvim_create_autocmd("ColorScheme", {
 		group = self.group,
 		callback = function()

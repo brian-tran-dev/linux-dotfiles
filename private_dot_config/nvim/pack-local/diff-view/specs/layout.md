@@ -39,4 +39,6 @@
 - Side menu and read-only panes: scratch buffers (`buftype=nofile`, no swap, no undo history, `nomodifiable`, `readonly`), `winfixbuf` so nothing else can be opened in them.
 - Editable panes: your real file buffer, without `winfixbuf`, so LSP jumps (go to definition, etc.) keep working; picking a file in the tree brings the diff back.
 - Session windows get their own `number`, `signcolumn`, `foldcolumn=0`, `nowrap` (multi view) and `cursorline` (side menu) as window-local options; your other windows are untouched.
+- Diff panes set `vim.w.scrollbar = true`, so the scrollbar (pack-local/scrollbar) draws on them although their buffers are scratch buffers; the file tree and gutters get none.
+- Closing the side menu never closes the tab's last window; floats (scrollbars, hovers) do not count as windows there.
 - Folds are opened in diff panes so changes are never hidden.
