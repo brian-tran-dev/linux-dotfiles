@@ -2,9 +2,14 @@
 
 ## Measuring
 - Positions are screen rows of the window's text as Neovim draws it (`nvim_win_text_height`, counted in C): a closed fold is one row, a wrapped line several, virtual lines (git-lens blame, diff filler) count with the line they sit on.
-- Thumb: top at `rows above the view / total rows`, height `window rows / total rows` of the bar, at least one bar row, kept inside the bar. Scrolled past the end (`CTRL-E` at the bottom), the view's rows count so the thumb reaches the bottom.
+- Scroll height (VS Code's `scrollBeyondLastLine`): the total rows plus the window's rows less one (the last line can scroll to the top), never less than the window. Marks and the cursor are placed at `rows before / scroll height` of the bar.
 - Rows above the view include the top line's hidden virtual lines (`topfill`) and, with `smoothscroll`, the rows of the top line scrolled off (`skipcol`).
-- The cursor mark sits at its line's first row.
+- The cursor sits at the top of its screen row (in a wrapped line, the row it is on).
+
+## The slider (VS Code's scrollbarState.ts)
+- Needed only when the scroll height is more than the view: any file of two rows or more (it can scroll past its end); a one-line file has none.
+- In one unit (images: VS Code pixels, a row being cell height / (cell width / 14); block characters: half rows): `size = round(max(min, floor(view * view / scroll height)))`, `top = round(scroll position * (view - size) / (scroll height - view))`, all inputs rounded first. `min` is 20 VS Code pixels, or one row.
+- It reaches the bottom only when the last line is at the top of the view (as in VS Code); at `G` it sits a view's worth above.
 
 ## Checkpoints
 - A layout pass walks the buffer once: the total rows, the rows before every 256th line (checkpoints), and the rows before every marked line.

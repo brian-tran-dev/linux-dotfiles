@@ -39,7 +39,7 @@ local function test(name, fn)
 	end
 end
 local function eq(a, b, what)
-	if a ~= b then
+	if not vim.deep_equal(a, b) then
 		error(("%s: expected %s, got %s"):format(what or "value", vim.inspect(b), vim.inspect(a)), 2)
 	end
 end
@@ -54,83 +54,105 @@ local kitty = require("pack_local.kitty")
 -- Units
 ----------------------------------------------------------------------------------------
 
-test("thumb: proportional, at least the minimum, none when it all fits", function()
-	local t, b = geometry.thumb({ total = 1000, above = 0, height = 50 }, 50, 1)
-	eq(t, 0, "top")
-	eq(b, 2.5, "bottom")
-	t, b = geometry.thumb({ total = 1000, above = 950, height = 50 }, 50, 1)
-	eq(b, 50, "at the end")
-	t, b = geometry.thumb({ total = 100000, above = 50000, height = 50 }, 50, 1)
-	assert(b - t >= 1 - 1e-9, "min one row")
-	eq(geometry.thumb({ total = 30, above = 0, height = 50 }, 50, 1), nil, "fits")
-	t = geometry.thumb({ total = 30, above = 5, height = 50 }, 50, 1)
-	assert(t, "scrolled past a short end still shows")
+test("slider: VS Code's maths (scrollbarState.ts, scrollBeyondLastLine)", function()
+	local t, n = geometry.slider(500, 1000, 250, 20)
+	eq({ t, n }, { 125, 250 }, "half the content: half the bar, moving half as fast")
+	t, n = geometry.slider(100, 100000, 0, 20)
+	eq({ t, n }, { 0, 20 }, "never below the minimum")
+	t, n = geometry.slider(100, 100000, 99900, 20)
+	eq({ t, n }, { 80, 20 }, "at the end: bottom of the bar")
+	eq(geometry.slider(500, 500, 0, 20), nil, "nothing to scroll: no slider")
+	eq(geometry.scroll_rows(100, 50), 149, "the last line can scroll to the top")
+	eq(geometry.scroll_rows(1, 20), 20, "one line: the view")
+	t, n = geometry.slider(50, geometry.scroll_rows(30, 50), 0, 1)
+	eq({ t, n }, { 0, 31 }, "a short file still scrolls (past its end): a big slider")
 end)
 
-test("cells: track everywhere, thumb to half a row, marks as edge ticks", function()
-	local out = cells.layout(4, { 0.5, 2.5 }, {})
-	eq(out[1][1], "▄", "lower half")
-	eq(out[2][1], "█", "full")
-	eq(out[3][1], "▀", "upper half")
-	eq(out[4][1], " ", "track")
-	eq(out[4][2], "track", "track cell")
-	eq(out[2][2], "thumb", "thumb cell")
-	out = cells.layout(4, { 0, 1 }, { { 0.2, 0.3, "hint" }, { 0.1, 0.2, "error" }, { 3, 3.1, "add" }, { 0.5, 0.6, "cursor" } })
-	eq(out[1][1], "▕", "diagnostic tick on the right edge")
-	eq(out[1][2], "error", "most important wins")
-	eq(out[1][3], true, "on the thumb")
-	eq(out[4][1], "▏", "git tick on the left edge")
-	eq(out[4][3], false, "on the track")
-	out = cells.layout(4, { 0, 2 }, { { 1.2, 1.3, "cursor" } })
-	eq(out[2][1], "━", "cursor: a line across the thumb")
-end)
-
-test("image lanes: thumb inside the track, ticks beside it, all inside the cell", function()
-	for w = 6, 30 do
-		local l = image.lanes(w)
-		assert(l.track[1] >= 0 and l.track[2] <= w and l.track[2] > l.track[1], "track inside at " .. w)
-		assert(l.thumb[1] >= l.track[1] and l.thumb[2] <= l.track[2], "thumb in the track at " .. w)
-		assert(l.thumb[2] - l.thumb[1] >= 2, "thumb at least 2 px at " .. w)
-		assert(l.left[1] == l.track[1] and l.right[2] == l.track[2], "ticks on the edges at " .. w)
-	end
-end)
-
-test("image raster: track top to bottom, thumb on it, ticks on the edges", function()
-	local pal = {
-		track = { 50, 50, 50, 255 },
-		thumb = { 150, 150, 150, 255 },
-		error = { 255, 0, 0, 255 },
-		add = { 0, 255, 0, 255 },
-		cursor = { 255, 255, 255, 255 },
+local function palette()
+	return {
+		background = 0x202020,
+		base = 0x202020,
+		thumb = { 121, 121, 121, 0.4 },
+		border = { 127, 127, 127, 0x4d / 255 },
+		error = { 255, 0, 0, 1 },
+		warn = { 255, 255, 0, 1 },
+		add = { 0, 255, 0, 1 },
+		search = { 0, 0, 255, 1 },
+		cursor = { 255, 255, 255, 1 },
 	}
-	local w, ch, rows = 21, 64, 10
-	local rgba, used = image.raster({
+end
+
+test("lanes: VS Code's thirds after the 1-pixel border; paint order", function()
+	eq(image.lanes(21), { left = { 1, 7 }, center = { 7, 15 }, right = { 15, 21 }, full = { 1, 21 } }, "21 px")
+	eq(image.lanes(14), { left = { 1, 5 }, center = { 5, 10 }, right = { 10, 14 }, full = { 1, 14 } }, "14 px")
+	local order = image.order(palette())
+	eq(order[1], "add", "git first (z-index 0)")
+	eq(order[#order - 1], "warn", "warnings")
+	eq(order[#order], "error", "errors last, on top")
+end)
+
+test("image raster: background, marks in lanes, minimum height, cursor, border, slider on top", function()
+	local w, h = 21, 640 -- 10 rows of 21x64 px
+	local rgba = image.raster({
 		w = w,
-		h = ch * rows,
-		ch = ch,
-		thumb = { 128, 320 },
-		marks = { { 450, 451, "error" }, { 520, 560, "add" } },
-		cursor = 200,
-		palette = pal,
+		h = h,
+		dpr = 1.5,
+		ratio = h / 100, -- a scroll height of 100 rows
+		marks = { { 10, 20, "add" }, { 50, 51, "error" }, { 80, 81, "search" } },
+		cursor = 30,
+		slider = { 400, 460 },
+		palette = palette(),
 	})
-	eq(#rgba, w * ch * rows * 4, "size")
+	eq(#rgba, w * h * 4, "size")
 	local function px(x, y)
 		local i = (y * w + x) * 4
 		return { rgba:byte(i + 1, i + 4) }
 	end
-	local l = image.lanes(w)
-	local mid = math.floor((l.track[1] + l.track[2]) / 2)
-	eq(px(mid, 40)[1], 50, "track above the thumb")
-	eq(px(mid, 600)[1], 50, "track below the thumb")
-	eq(px(0, 300)[4], 0, "outside the track: transparent")
-	eq(px(mid, 250)[1], 150, "thumb")
-	eq(px(mid, 200)[1], 255, "cursor line across the thumb")
-	eq(px(l.right[1], 450)[1], 255, "error tick on the right edge")
-	eq(px(mid, 450)[1], 50, "not across the track")
-	eq(px(l.left[1], 540)[2], 255, "add tick on the left edge")
-	for r = 0, rows - 1 do
-		assert(used[r], "every row drawn: " .. r)
+	local function near(a, b, what)
+		assert(math.abs(a - b) <= 1, ("%s: %d vs %d"):format(what, a, b))
 	end
+	eq(px(10, 300), { 32, 32, 32, 255 }, "the editor's background, opaque")
+	-- error: 6.4 px tall, grown to 9 (6 VS Code px), centred: rows 319..326
+	eq(px(15, 319), { 255, 0, 0, 255 }, "error in the right lane")
+	eq(px(15, 318)[1], 32, "above it")
+	eq(px(15, 327)[1], 32, "below it")
+	eq(px(14, 323)[1], 32, "not in the centre lane")
+	eq(px(1, 100), { 0, 255, 0, 255 }, "git change in the left lane")
+	eq(px(7, 100)[2], 32, "only the left lane")
+	eq(px(10, 515), { 0, 0, 255, 255 }, "search match in the centre lane")
+	eq(px(1, 192), { 255, 255, 255, 255 }, "cursor: 3 px across the lanes")
+	eq(px(20, 191)[1], 255, "cursor top row")
+	eq(px(5, 190)[1], 32, "above the cursor")
+	near(px(0, 300)[1], 0.151 * 127 + 0.849 * 32, "border at half strength")
+	near(px(5, 0)[1], 0.151 * 127 + 0.849 * 32, "top border")
+	eq(px(5, 1)[1], 32, "under the top border")
+	near(px(5, 430)[1], 0.4 * 121 + 0.6 * 32, "slider over the background")
+	near(px(0, 430)[1], 0.4 * 121 + 0.6 * (0.151 * 127 + 0.849 * 32), "slider over the border")
+	eq(px(5, 460)[1], 32, "slider bottom (exclusive)")
+end)
+
+test("cells: border line, slider to half a row, marks by lane, cursor", function()
+	local pal = palette()
+	local out = cells.layout(4, { 1, 5 }, {}, nil, pal)
+	eq(out[1][1], "▄", "slider from the lower half")
+	eq(out[2][1], "▏", "full slider row: the border on it")
+	eq(out[2][4], "thumb", "slider row")
+	eq(out[3][1], "▀", "upper half")
+	eq(out[4][1], "▏", "the border line")
+	eq(out[4][4], "ruler", "ruler row")
+	eq(out[4][3], 0x202020, "on the background")
+	out = cells.layout(4, nil, {
+		{ 0.1, 0.2, "warn" },
+		{ 0.1, 0.2, "error" },
+		{ 3, 3.1, "add" },
+		{ 2.5, 2.6, "search" },
+	}, 1.5, pal)
+	eq(out[1][1], "▋", "diagnostics: the right lane (reversed)")
+	eq(out[1][4], "error", "painted last wins")
+	eq(out[1][3], 0xff0000, "its colour on the right")
+	eq(out[4][1], "▍", "git: the left lane")
+	eq(out[3][1], "┃", "search: the centre lane")
+	eq(out[2][1], "━", "cursor")
 end)
 
 ----------------------------------------------------------------------------------------
@@ -177,7 +199,7 @@ test("a long file gets a bar over its last column, below a winbar", function()
 	eq(cfg.col, api.nvim_win_get_width(win) - 1, "last column")
 	eq(cfg.focusable, false, "not focusable")
 	eq(cfg.height, vim.fn.getwininfo(win)[1].height, "height")
-	eq(vim.wo[bar.fwin].winblend, 100, "blended float: drawn cells use blend = 0")
+	eq(vim.wo[bar.fwin].winblend, 0, "opaque")
 	vim.wo[win].winbar = "bar"
 	sb.request(win)
 	bar_of(win)
@@ -188,34 +210,54 @@ test("a long file gets a bar over its last column, below a winbar", function()
 	eq(api.nvim_win_get_config(bar.fwin).row, 0, "no winbar")
 end)
 
-test("thumb follows the view", function()
+local function slider_rows(bar)
+	local out = {}
+	for r, l in ipairs(bar_lines(bar)) do
+		local ms = api.nvim_buf_get_extmarks(bar.fbuf, -1, { r - 1, 0 }, { r - 1, -1 }, { details = true })
+		local g = ms[1] and ms[1][4].hl_group
+		local def = g and api.nvim_get_hl(0, { name = g }) or {}
+		local hl = require("scrollbar.highlights")
+		local sbg = hl.over(hl.palette.thumb, hl.palette.base)
+		if def.bg == sbg or ((l == "▀" or l == "▄") and def.fg == sbg) then
+			out[#out + 1] = r
+		end
+	end
+	return out
+end
+
+test("slider follows the view, reaching the bottom only past the end", function()
 	local win = api.nvim_get_current_win()
 	vim.cmd("normal! gg")
 	sb.request(win)
 	local bar = bar_of(win)
-	local top = bar_lines(bar)
-	assert(top[1] ~= " ", "thumb at the top: " .. vim.inspect(top))
+	local rows = #bar_lines(bar)
+	local s = slider_rows(bar)
+	eq(s[1], 1, "at the top")
 	vim.cmd("normal! G")
 	sb.request(win)
 	bar_of(win)
-	local bottom = bar_lines(bar)
-	assert(bottom[#bottom] ~= " " and bottom[1] == " ", "thumb at the bottom: " .. vim.inspect(bottom))
+	s = slider_rows(bar)
+	assert(s[1] > rows / 2 and s[#s] < rows, "near the bottom, not on it: " .. vim.inspect(s))
+	vim.cmd("normal! zt")
+	sb.request(win)
+	bar_of(win)
+	s = slider_rows(bar)
+	eq(s[#s], rows, "last line at the top: at the bottom")
 end)
 
-test("hidden when the file fits; back when it grows", function()
-	local buf = file_buf(5)
+test("a one-line file: the ruler, no slider; a slider once it grows", function()
+	local buf = file_buf(1)
 	local win = api.nvim_get_current_win()
 	sb.request(win)
 	local bar = bar_of(win)
-	assert(not bar or not bar.fwin, "no bar for a short file")
+	assert(bar and bar.fwin, "the ruler shows")
+	eq(#slider_rows(bar), 0, "nothing to scroll: no slider")
 	api.nvim_buf_set_lines(buf, -1, -1, false, lines(300))
 	api.nvim_exec_autocmds("TextChanged", { buffer = buf }) -- a script has no main loop to fire it
 	vim.wait(400, function()
-		local b = sb._bars[win]
-		return b and b.fwin ~= nil
+		return #slider_rows(bar) > 0
 	end)
-	bar = sb._bars[win]
-	assert(bar and bar.fwin, "shown after the file grew")
+	assert(#slider_rows(bar) > 0, "a slider after the file grew")
 end)
 
 test("folds count one row: closing a fold grows the thumb", function()
@@ -302,17 +344,17 @@ test("marks: diagnostics, search while highlighted, cursor", function()
 	vim.diagnostic.set(dns, buf, {
 		{ lnum = 899, col = 0, severity = vim.diagnostic.severity.ERROR, message = "x" },
 		{ lnum = 899, col = 1, severity = vim.diagnostic.severity.HINT, message = "y" },
+		{ lnum = 899, col = 2, severity = vim.diagnostic.severity.WARN, message = "w" },
 		{ lnum = 99, col = 0, severity = vim.diagnostic.severity.WARN, message = "z" },
 	})
 	vim.cmd("normal! gg")
 	sb.request(win)
 	local bar = bar_of(win)
 	local s = marks.get(buf)
-	eq(#s.diag, 2, "one mark per line")
-	eq(s.diag[2][2], "error", "most severe")
+	eq(#s.diag, 3, "one mark per line and severity; no hints")
 	local rows = #bar_lines(bar)
-	local r900 = math.floor(899 / 1000 * rows)
-	eq(bar_lines(bar)[r900 + 1], "▕", "error mark row")
+	local r900 = math.floor(899 * rows / geometry.scroll_rows(1000, rows))
+	eq(bar_lines(bar)[r900 + 1], "▋", "error mark row: the right lane")
 	vim.o.hlsearch = true
 	vim.fn.setreg("/", "line 5\\d\\d$")
 	vim.cmd("let v:hlsearch = 1")
@@ -387,7 +429,7 @@ test("image renderer: placeholders on drawn rows only, alternating ids, no resen
 	eq(bar.mode, "kitty", "image mode")
 	local ls = bar_lines(bar)
 	for r, l in ipairs(ls) do
-		assert(vim.startswith(l, kitty.PLACEHOLDER), "every row shows the image (track): " .. r)
+		assert(vim.startswith(l, kitty.PLACEHOLDER), "every row shows the image: " .. r)
 	end
 	local marks_ = api.nvim_buf_get_extmarks(bar.fbuf, -1, 0, -1, { details = true })
 	local g = marks_[1][4].hl_group
@@ -422,7 +464,7 @@ end)
 -- The screen as a terminal gets it
 ----------------------------------------------------------------------------------------
 
-test("screen: track from top to bottom, thumb on it, exact colours", function()
+test("screen: VS Code's ruler and slider, colours mixed as VS Code paints them", function()
 	local S = dofile(here .. "/lib/screen.lua")
 	local s = S.new(60, 12)
 	local ok, err = pcall(function()
@@ -433,13 +475,11 @@ test("screen: track from top to bottom, thumb on it, exact colours", function()
 			vim.opt.runtimepath:append(root)
 			vim.o.termguicolors = true
 			vim.o.wrap = false
-			vim.o.list = true
-			vim.o.listchars = "tab:  ,precedes:«,extends:»"
 			local l = {}
 			for i = 1, 25 do l[i] = ("%03d "):format(i) .. string.rep("x", 100) end
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, l)
+			vim.api.nvim_set_hl(0, "Normal", { fg = "#d0d0d0", bg = "#202020" })
 			vim.api.nvim_set_hl(0, "ScrollbarThumb", { fg = "#a0a0a0" })
-			vim.api.nvim_set_hl(0, "ScrollbarTrack", { fg = "#303030" })
 			vim.api.nvim_set_hl(0, "ScrollbarCursor", { fg = "#ffffff" })
 			require("scrollbar").setup({ renderer = "cells" })
 			require("scrollbar")._flush()
@@ -449,17 +489,21 @@ test("screen: track from top to bottom, thumb on it, exact colours", function()
 		)
 		s:sync()
 		local last = s.cols - 1
+		-- 25 lines in 10 rows: a scroll height of 34 rows, a slider of 5 half rows
 		local top = s:cell(0, last, true)
 		eq(top.text, "━", "cursor line on the first row")
-		eq(top.fg, 0xffffff, "cursor colour")
-		eq(top.bg, 0xa0a0a0, "thumb colour behind it")
-		local thumb = s:cell(1, last, true)
-		eq(thumb.text, "█", "thumb")
-		eq(thumb.fg, 0xa0a0a0, "thumb colour exact")
-		local track = s:cell(8, last, true)
-		eq(track.text, " ", "track below the thumb")
-		eq(track.bg, 0x303030, "track colour exact, down to the last row")
-		eq(s:cell(9, last, true).bg, 0x303030, "last row of the window: track")
+		eq(top.fg, 0xb1b1b1, "cursor (70%) under the slider (40%)")
+		eq(top.bg, 0x535353, "the slider (40%) over the background")
+		local mid = s:cell(1, last, true)
+		eq(mid.text, "▏", "slider row: the border line on it")
+		eq(mid.bg, 0x535353, "slider colour")
+		local edge = s:cell(2, last, true)
+		eq(edge.text, "▀", "slider ends mid-row")
+		eq(edge.fg, 0x535353, "slider colour")
+		eq(edge.bg, 0x202020, "the background below it")
+		local ruler = s:cell(9, last, true)
+		eq(ruler.text, "▏", "the border line, down to the last row")
+		eq(ruler.bg, 0x202020, "on the editor's background")
 	end)
 	s:close()
 	assert(ok, err)

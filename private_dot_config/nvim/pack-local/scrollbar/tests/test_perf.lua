@@ -12,6 +12,7 @@ local sb = require("scrollbar")
 local marks = require("scrollbar.marks")
 local image = require("scrollbar.image")
 local hl = require("scrollbar.highlights")
+local cells = require("scrollbar.cells")
 
 local passed, failed = 0, 0
 local function median(n, fn)
@@ -183,33 +184,46 @@ for _, wrap in ipairs({ false, true }) do
 	vim.cmd("nohlsearch")
 end
 
--- image raster: a 50-row bar of 10x20 cells with 1000 marks
+-- image raster: 1000 marks over a 10k-row file, a slider over most of the bar (the
+-- most blending)
 hl.refresh()
 local mlist = {}
 for i = 1, 1000 do
-	local y = i * 0.97
-	mlist[i] = { y, y + 0.5, ({ "error", "warn", "add", "change", "search" })[i % 5 + 1] }
+	local y = i * 9.7
+	mlist[i] = { y, y + 1, ({ "error", "warn", "add", "change", "search" })[i % 5 + 1] }
 end
 if image.available then
-	budget(
-		"image raster (10x1000 px, 1000 marks)",
-		median(50, function()
-			image.raster({ w = 10, h = 1000, ch = 20, thumb = { 200, 320 }, marks = mlist, cursor = 250, palette = hl.palette })
-		end),
-		2.0
-	)
-	local big_marks = {}
-	for i, m in ipairs(mlist) do
-		big_marks[i] = { m[1] * 3.2, m[2] * 3.2, m[3] }
+	for _, sz in ipairs({ { 10, 20, "10x1000 px: 50 rows of 10x20" }, { 21, 64, "21x3200 px: 50 rows of 21x64" } }) do
+		local w, h = sz[1], 50 * sz[2]
+		budget(
+			("image raster (%s, 1000 marks)"):format(sz[3]),
+			median(50, function()
+				image.raster({
+					w = w,
+					h = h,
+					dpr = w / 14,
+					ratio = h / 10049,
+					marks = mlist,
+					cursor = 2500,
+					slider = { math.floor(h * 0.1), math.floor(h * 0.9) },
+					palette = hl.palette,
+				})
+			end),
+			2.0
+		)
 	end
-	budget(
-		"image raster (21x3200 px: 50 rows of 64 px, 1000 marks)",
-		median(50, function()
-			image.raster({ w = 21, h = 3200, ch = 64, thumb = { 640, 1024 }, marks = big_marks, cursor = 800, palette = hl.palette })
-		end),
-		2.0
-	)
 end
+local cmarks = {}
+for i, m in ipairs(mlist) do
+	cmarks[i] = { m[1] * 50 / 10049, m[2] * 50 / 10049, m[3] }
+end
+budget(
+	"cells layout (50 rows, 1000 marks)",
+	median(50, function()
+		cells.layout(50, { 10, 90 }, cmarks, 12.5, hl.palette)
+	end),
+	0.5
+)
 
 print(("scrollbar perf: %d passed, %d failed"):format(passed, failed))
 if failed > 0 then

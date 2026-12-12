@@ -10,7 +10,7 @@ local M = {}
 --          search = { lnum... }, search_key, scan = { ... } (a search in progress) }
 local per_buf = {}
 
-local SEVERITY_KIND = { "error", "warn", "info", "hint" }
+local SEVERITY_KIND = { "error", "warn", "info" } -- hints: none
 
 local function state(buf)
 	local s = per_buf[buf]
@@ -37,20 +37,21 @@ local function bump(s)
 	s.version = s.version + 1
 end
 
---- Diagnostics: one mark per line, the most severe kind.
+--- Diagnostics: one mark per line and severity (an error and a warning on one line
+--- both show, the error painted over), as VS Code; hints get none (VS Code's ruler
+--- gives them no colour).
 function M.update_diagnostics(buf)
 	local s = state(buf)
-	local best = {}
+	local seen = {}
+	local out = {}
 	for _, d in ipairs(vim.diagnostic.get(buf)) do
 		local l = d.lnum + 1
-		local sev = d.severity or 4
-		if not best[l] or sev < best[l] then
-			best[l] = sev
+		local kind = SEVERITY_KIND[d.severity or 4]
+		local key = l * 4 + (d.severity or 4)
+		if kind and not seen[key] then
+			seen[key] = true
+			out[#out + 1] = { l, kind }
 		end
-	end
-	local out = {}
-	for l, sev in pairs(best) do
-		out[#out + 1] = { l, SEVERITY_KIND[sev] or "hint" }
 	end
 	table.sort(out, function(a, b)
 		return a[1] < b[1]

@@ -7,8 +7,8 @@
 - The bar is a one-column float over the window's last text column, from the first text row (under a winbar) to the last. It moves and resizes with its window.
 
 ## When
-- Shown while the text does not fit the window: hidden when every row is in view and nothing is scrolled off the top; back as soon as the text grows or the window shrinks.
-- Always visible while shown (no fading when idle).
+- Always shown, like VS Code's overview ruler (its border, the marks and the cursor), even when everything fits. The slider shows whenever the view can scroll: any file of two rows or more, since the last line can scroll to the top.
+- The slider stays visible (VS Code hides it half a second after scrolling when the pointer is away from the editor; no fading here).
 - Visual only: the float is not focusable and takes no mouse input (`mouse = false`), so clicks and scrolling go to the window under it. `:windo` and `<C-w>w` skip it.
 
 ## Lifecycle
@@ -31,5 +31,5 @@
 - `max_fps` (30): image redraws per second at most; block characters redraw at once.
 
 ## Tests
-- `tests/test_scrollbar.lua`: thumb maths, cell layout, image lanes and raster, bar placement (last column, under a winbar, not focusable), thumb following the view, hidden when it fits and back when it grows, folds counting one row, exclusions and the opt-in, closing with its window, re-created after `:only`, `:q` in a tab, diagnostics / search / `:nohlsearch` marks, smartcase, capped and sliced search, toggle, the image renderer (the image on every row, alternating ids, nothing re-sent when unchanged, images deleted), and the composed screen through a UI client (`tests/lib/screen.lua`): the cursor line with the thumb colour behind it, exact thumb colour, the track colour down to the last row.
+- `tests/test_scrollbar.lua`: VS Code's slider maths and scroll height, lanes and paint order, the image raster (background, lanes, minimum mark height, cursor, half-strength border, slider on top), the cell layout, bar placement (last column, under a winbar, opaque, not focusable), the slider following the view and reaching the bottom only past the end, a one-line file (ruler, no slider) growing a slider, folds counting one row, exclusions and the opt-in, closing with its window, re-created after `:only`, `:q` in a tab, diagnostics (one per line and severity, no hints) / search / `:nohlsearch` marks, smartcase, capped and sliced search, toggle, the image renderer (the image on every row, alternating ids, nothing re-sent when unchanged, images deleted), and the composed screen through a UI client (`tests/lib/screen.lua`): the cursor line under the slider, the slider's colour mixed over the background, its half-row end, the border line down to the last row.
 - `tests/test_perf.lua`: time budgets for the hot paths, with and without `wrap` (see geometry.md).

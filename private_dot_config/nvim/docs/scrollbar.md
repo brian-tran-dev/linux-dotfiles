@@ -3,17 +3,18 @@
 pack-local/scrollbar (own plugin; details: [../pack-local/scrollbar/specs/index.md](../pack-local/scrollbar/specs/index.md)).
 
 ## What it shows
-- A bar on the right edge of every file window and every diff-view diff pane, while the text does not fit: a thumb for the part in view, and marks for diagnostics (error / warn / info / hint), git changes (gitsigns hunks), search matches while highlighted, and the cursor.
+- VS Code's vertical scrollbar, without the mouse, on the right edge of every file window and every diff-view diff pane: the overview ruler (a faint border line; git changes in the left lane, search matches in the centre, errors / warnings / infos on the right; the cursor as a thin line across) with the see-through gray slider over it.
+- Same maths as VS Code: the view can scroll until the last line is at the top, so the slider shows for any file of two lines or more, reaches the bottom only then, and is at least 20 VS Code pixels (one row in block characters). Marks sit against that scroll height, so a short file's marks are in the upper part.
 - Positions are screen rows as drawn: closed folds, wrapped lines and virtual lines (git-lens blame) all count.
-- Visual only: no clicking or dragging; the mouse goes to the text under it. Always visible (no fading), hidden when everything fits.
+- Visual only: no clicking or dragging; the mouse goes to the text under it. The slider stays visible (no fading after scrolling, unlike VS Code).
 - Not in floats, terminals, pickers, the diff-view file tree or dashboards.
 
 ## How it looks
-- A track from top to bottom with the thumb moving inside it. Marks are small ticks along the track's edges: git changes on the left, diagnostics and search matches on the right; the cursor is a short line across the thumb.
-- In Kitty / Ghostty / herdr (and tmux with passthrough): drawn as a Kitty graphics image (rounded track and thumb, exact mark positions).
-- Elsewhere (Neovide, terminals without Kitty graphics): block characters — the thumb in whole cells to half a row, ticks as `▏` / `▕`.
-- The bar covers the window's last text column (the `»` marker there is hidden while the bar shows).
-- Colours follow the theme (`PmenuSbar` track, `PmenuThumb` thumb, `Diagnostic*`, `GitSigns*`, `Search`, `CursorLineNr`); override with the `Scrollbar*` highlight groups.
+- In Kitty / Ghostty / herdr (and tmux with passthrough): a Kitty graphics image, painted as VS Code paints it (the cell is its 14-pixel scrollbar).
+- Elsewhere (Neovide, terminals without Kitty graphics): block characters with the colours mixed the same way — `▏` border, the slider to half a row, `▍` / `┃` / `▋` marks by lane, `━` cursor.
+- The bar covers the window's last text column (the `»` marker there is hidden).
+- Colours: the theme's hues (`Diagnostic*`, `GitSigns*`, `Search`, the cursor) at VS Code's opacity; the slider and border are VS Code's own grays. Override with the `Scrollbar*` highlight groups (`ScrollbarThumb`, `ScrollbarBorder`, `ScrollbarError`, …).
+- Not copied from VS Code: the minimap, the horizontal scrollbar, the shadow under the top edge, the slider's fade-out.
 
 ## Keys and commands
 - `<leader>ts` / `:ScrollbarToggle`: hide or show the bars.

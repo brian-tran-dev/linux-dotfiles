@@ -125,30 +125,30 @@ function M.top_extra(win, view, textwidth)
 	return extra
 end
 
---- Thumb edges on a bar of `bar` rows for a view (fractions of rows). The thumb is at
---- least `min` rows tall, kept inside the bar. nil when everything fits (no bar).
----@param view { total: integer, above: integer, height: integer }
----@return number|nil top, number|nil bottom
-function M.thumb(view, bar, min)
-	if view.total <= view.height and view.above == 0 then
+--- VS Code's scroll height in rows (viewLayout.ts, 'scrollBeyondLastLine' on): the
+--- text plus a view less one row, since the last line can scroll up to the top.
+function M.scroll_rows(total, height)
+	return math.max(height, total + math.max(0, height - 1))
+end
+
+local function round(x)
+	return math.floor(x + 0.5) -- JavaScript's Math.round
+end
+
+--- VS Code's slider (scrollbarState.ts), in one unit (CSS pixels, half rows, ...):
+--- `visible` the view's height, `scroll` the scroll height, `pos` the scroll position,
+--- `min` the smallest slider. Returns its top and size; nil when it is not needed
+--- (nothing to scroll).
+function M.slider(visible, scroll, pos, min)
+	visible, scroll, pos = round(visible), round(scroll), round(pos)
+	if not (scroll > 0 and scroll > visible) then
 		return nil
 	end
-	-- scrolled past the end (CTRL-E at the bottom): the view still counts its rows
-	local total = math.max(view.total, view.above + view.height, 1)
-	local top = view.above / total * bar
-	local bottom = (view.above + view.height) / total * bar
-	min = math.min(min or 0, bar)
-	if bottom - top < min then
-		local mid = (top + bottom) / 2
-		top, bottom = mid - min / 2, mid + min / 2
-	end
-	if top < 0 then
-		top, bottom = 0, bottom - top
-	end
-	if bottom > bar then
-		top, bottom = top - (bottom - bar), bar
-	end
-	return math.max(top, 0), math.min(bottom, bar)
+	local size = round(math.max(min, math.floor(visible * visible / scroll)))
+	size = math.min(size, visible)
+	local ratio = (visible - size) / (scroll - visible)
+	pos = math.min(math.max(pos, 0), scroll - visible)
+	return round(pos * ratio), size
 end
 
 return M

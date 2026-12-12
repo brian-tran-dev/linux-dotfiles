@@ -10,5 +10,5 @@ Plugins written for this config. Each folder has `specs/index.md` describing its
 - [pretty-hover/specs/index.md](pretty-hover/specs/index.md) — pretty-hover: merged multi-server LSP hover with doxygen/JSDoc rendering.
 - [color-hl/specs/index.md](color-hl/specs/index.md) — color-hl: highlights hex colors and color names (colorizer replacement).
 - [macro-slots/specs/index.md](macro-slots/specs/index.md) — macro-slots: macro recording slots and statusline (nvim-recorder replacement).
-- [scrollbar/specs/index.md](scrollbar/specs/index.md) — scrollbar: visual scrollbar per file window and diff pane, with diagnostic / git / search / cursor marks; Kitty image or block characters.
+- [scrollbar/specs/index.md](scrollbar/specs/index.md) — scrollbar: VS Code's scrollbar (overview ruler with git / search / diagnostic / cursor marks, slider on top) per file window and diff pane, without the mouse; Kitty image or block characters.
 - [diff-view/specs/index.md](diff-view/specs/index.md) — diff-view: git diff, conflict and file-history views, single (VSCode) and multi-panel (JetBrains) modes, Rust diff engine.

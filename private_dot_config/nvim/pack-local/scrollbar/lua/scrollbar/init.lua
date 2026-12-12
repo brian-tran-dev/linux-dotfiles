@@ -1,7 +1,8 @@
--- A scrollbar for each file window (specs/index.md): visual only, always shown while
--- the text does not fit, with marks for diagnostics, git changes, search matches and
--- the cursor. A one-column float over the window's last text column; drawn as a Kitty
--- image where the terminal supports it, else with block characters.
+-- A scrollbar for each file window (specs/index.md), drawn like VS Code's: its
+-- overview ruler (marks for git changes, search matches, diagnostics and the cursor)
+-- with the scrollbar slider on top. Visual only. A one-column float over the window's
+-- last text column; a Kitty image where the terminal supports it, else block
+-- characters.
 local api = vim.api
 local uv = vim.uv
 local geometry = require("scrollbar.geometry")
@@ -133,9 +134,9 @@ local function show(bar, info)
 		floats[fwin] = bar.win
 		bar.cfg_key = cfg.row .. ":" .. cfg.col .. ":" .. cfg.height
 		local wo = vim.wo[fwin]
-		-- every cell is drawn with a blend = 0 group (exact colours); a cell left without
-		-- one shows the text below instead of a block of background
-		wo.winblend = 100
+		-- opaque, like VS Code's ruler; cell groups use blend = 0 too, so a global
+		-- 'winblend' cannot fade them
+		wo.winblend = 0
 		wo.winhighlight = "Normal:ScrollbarFloat,NormalNC:ScrollbarFloat,NormalFloat:ScrollbarFloat,EndOfBuffer:ScrollbarFloat"
 		wo.wrap = false
 	end
@@ -206,31 +207,30 @@ local function relayout(bar, buf, key)
 	local cps, total, pos = geometry.measure(bar.win, n, marks.lines(s))
 	bar.layout = { key = key, id = layout_seq, total = total, cps = cps, n = n, buf = buf, pos = pos, pos_version = s.version }
 	bar.cost = (uv.hrtime() - t0) / 1e6
-	bar.anchor, bar.scaled, bar.dirty = nil, nil, false
+	bar.anchor, bar.marks_cache, bar.dirty = nil, nil, false
 end
 
---- Marks in bar rows for the current layout and bar height (cached until either or
---- the marks change).
-local function scaled_marks(bar, buf, rows)
+--- Marks in view rows ({ top, bottom, kind }, sorted by top) for the current layout
+--- (cached until it or the marks change).
+local function row_marks(bar, buf)
 	local lay = bar.layout
 	local s = ensure_marks(buf)
 	if lay.pos_version ~= s.version then
 		lay.pos = geometry.positions(bar.win, marks.lines(s), lay.cps, lay.n)
 		lay.pos_version = s.version
-		bar.scaled = nil
+		bar.marks_cache = nil
 	end
-	local key = lay.id .. ":" .. s.version .. ":" .. rows
-	if bar.scaled and bar.scaled.key == key then
-		return bar.scaled.list, key
+	local key = lay.id .. ":" .. s.version
+	if bar.marks_cache and bar.marks_cache.key == key then
+		return bar.marks_cache.list, key
 	end
-	local f = rows / math.max(lay.total, 1)
 	local pos, list = lay.pos, {}
 	local o = M.options.marks
 	if o.diagnostics then
 		for _, d in ipairs(s.diag) do
 			local p = pos[d[1]]
 			if p then
-				list[#list + 1] = { p * f, (p + 1) * f, d[2] }
+				list[#list + 1] = { p, p + 1, d[2] }
 			end
 		end
 	end
@@ -239,7 +239,7 @@ local function scaled_marks(bar, buf, rows)
 			local a, b = pos[g[1]], pos[g[2] + 1]
 			if a then
 				local kind = g[3]
-				list[#list + 1] = { a * f, (kind ~= "delete" and b or a + 1) * f, kind }
+				list[#list + 1] = { a, kind ~= "delete" and b or a + 1, kind }
 			end
 		end
 	end
@@ -247,11 +247,14 @@ local function scaled_marks(bar, buf, rows)
 		for _, l in ipairs(s.search) do
 			local p = pos[l]
 			if p then
-				list[#list + 1] = { p * f, (p + 1) * f, "search" }
+				list[#list + 1] = { p, p + 1, "search" }
 			end
 		end
 	end
-	bar.scaled = { key = key, list = list }
+	table.sort(list, function(x, y)
+		return x[1] < y[1]
+	end)
+	bar.marks_cache = { key = key, list = list }
 	return list, key
 end
 
@@ -260,12 +263,23 @@ end
 ----------------------------------------------------------------------------------------
 
 local function draw_cells(bar, frame)
-	local list = frame.marks
-	if frame.cursor and M.options.marks.cursor then
-		list = { unpack(list) }
-		list[#list + 1] = { frame.cursor, frame.cursor + frame.cursor_h, "cursor" }
+	local rows = frame.rows
+	-- the slider to half a row: VS Code's maths with half rows for pixels, at least a row
+	local st, size = geometry.slider(rows * 2, frame.scroll * 2, frame.above * 2, 2)
+	local slider = st and { st, st + size } or nil
+	local f = rows / frame.scroll
+	local cm = bar.cell_marks
+	local ckey = frame.marks_key .. ":" .. rows .. ":" .. frame.scroll
+	if not cm or cm.key ~= ckey then
+		local list = {}
+		for i, m in ipairs(frame.marks) do
+			list[i] = { m[1] * f, m[2] * f, m[3] }
+		end
+		cm = { key = ckey, list = list }
+		bar.cell_marks = cm
 	end
-	local out = cells.layout(frame.rows, frame.thumb, list)
+	local cursor = frame.cursor and frame.cursor * f or nil
+	local out = cells.layout(rows, slider, cm.list, cursor, hl.palette)
 	local text, hls = bar.text, bar.hls
 	local changed = false
 	for r, c in ipairs(out) do
@@ -283,16 +297,9 @@ local function draw_cells(bar, frame)
 		api.nvim_buf_set_lines(bar.fbuf, 0, -1, false, lines)
 	end
 	for r, c in ipairs(out) do
-		-- marks on the thumb take its colour behind them; the thumb's own cells and the
-		-- track sit on the track's colour
-		local mark = c[2] ~= "thumb" and c[2] ~= "track"
-		local g = hl.cell_name(c[2], mark and c[3])
+		local g = hl.cell_group(c[2], c[3])
 		if hls[r] ~= g or changed then
-			if g then
-				api.nvim_buf_set_extmark(bar.fbuf, ns, r - 1, 0, { id = r, end_col = #c[1], hl_group = g, strict = false })
-			else
-				pcall(api.nvim_buf_del_extmark, bar.fbuf, ns, r)
-			end
+			api.nvim_buf_set_extmark(bar.fbuf, ns, r - 1, 0, { id = r, end_col = #c[1], hl_group = g, strict = false })
 			hls[r] = g
 		end
 	end
@@ -316,14 +323,22 @@ local function draw_image(bar, frame, force)
 		return false
 	end
 	local cell = k.cell_size(M.options.kitty_cell_px)
-	local w, h, ch = cell.w, rows * cell.h, cell.h
+	local w, ch = cell.w, cell.h
+	local h = rows * ch
+	-- the cell is VS Code's 14-pixel scrollbar: its maths in its (CSS) pixels
+	local dpr = w / image.SCROLLBAR_PX
+	local row_css = ch / dpr
+	local st, size = geometry.slider(rows * row_css, frame.scroll * row_css, frame.above * row_css, image.MIN_SLIDER_PX)
+	local slider = st and { math.floor(st * dpr + 0.5), math.floor((st + size) * dpr + 0.5) } or nil
+	local ratio = h / frame.scroll
 	local key = table.concat({
 		w,
 		h,
-		math.floor(frame.thumb[1] * ch * 4 + 0.5),
-		math.floor(frame.thumb[2] * ch * 4 + 0.5),
+		slider and slider[1] or "-",
+		slider and slider[2] or "-",
 		frame.marks_key,
-		frame.cursor and math.floor(frame.cursor * ch + 0.5) or "-",
+		frame.scroll,
+		frame.cursor and math.floor(frame.cursor * ratio) or "-",
 		hl.key or "",
 	}, ";")
 	local img = bar.img
@@ -338,17 +353,14 @@ local function draw_image(bar, frame, force)
 	if not force and img.key == key then
 		return true
 	end
-	local px_marks = {}
-	for i, m in ipairs(frame.marks) do
-		px_marks[i] = { m[1] * ch, m[2] * ch, m[3] }
-	end
-	local rgba, used = image.raster({
+	local rgba = image.raster({
 		w = w,
 		h = h,
-		ch = ch,
-		thumb = { frame.thumb[1] * ch, frame.thumb[2] * ch },
-		marks = px_marks,
-		cursor = (frame.cursor and M.options.marks.cursor) and frame.cursor * ch or nil,
+		dpr = dpr,
+		ratio = ratio,
+		marks = frame.marks,
+		cursor = frame.cursor,
+		slider = slider,
 		palette = hl.palette,
 	})
 	-- two ids, alternating: the cells switch to the new image only once it is sent
@@ -357,17 +369,11 @@ local function draw_image(bar, frame, force)
 		return false
 	end
 	img.cur, img.key = nxt, key
-	local ph = placeholders(rows)
-	local lines = {}
-	for r = 1, rows do
-		lines[r] = used[r - 1] and ph[r] or " "
-	end
+	local lines = placeholders(rows)
 	api.nvim_buf_set_lines(bar.fbuf, 0, -1, false, lines)
 	api.nvim_buf_clear_namespace(bar.fbuf, ns, 0, -1)
 	for r = 1, rows do
-		if used[r - 1] then
-			api.nvim_buf_set_extmark(bar.fbuf, ns, r - 1, 0, { end_col = #lines[r], hl_group = img.groups[nxt], strict = false })
-		end
+		api.nvim_buf_set_extmark(bar.fbuf, ns, r - 1, 0, { end_col = #lines[r], hl_group = img.groups[nxt], strict = false })
 	end
 	bar.text, bar.hls = {}, {} -- the cell renderer starts over if it takes back
 	return true
@@ -427,24 +433,30 @@ local function render(win, force)
 	bar.anchor = { id = lay.id, topline = top, raw = raw }
 	local above = raw + geometry.top_extra(win, view, textwidth)
 	local rows = info.height
-	local t0, t1 = geometry.thumb({ total = lay.total, above = above, height = rows }, rows, 1)
 	bar.seen = { topline = top, botline = info.botline, lines = api.nvim_buf_line_count(buf), lnum = view.lnum }
-	if not t0 then
-		return hide(bar)
-	end
-	local list, marks_key = scaled_marks(bar, buf, rows)
-	local f = rows / math.max(lay.total, 1)
+	local list, marks_key = row_marks(bar, buf)
 	local cursor = nil
 	if o.marks.cursor then
-		cursor = (raw + geometry.between(win, top, math.max(view.lnum, top))) * f
+		local lnum = math.max(view.lnum, top)
+		cursor = raw + geometry.between(win, top, lnum)
+		-- in a wrapped line: the screen row the cursor is on
+		if vim.wo[win].wrap and view.col > 0 and textwidth > 0 then
+			local vcol = api.nvim_win_call(win, function()
+				return vim.fn.virtcol(".")
+			end)
+			if vcol > textwidth then
+				local r = api.nvim_win_text_height(win, { start_row = lnum - 1, end_row = lnum - 1, start_vcol = 0, end_vcol = vcol })
+				cursor = cursor + r.all - 1
+			end
+		end
 	end
 	local frame = {
 		rows = rows,
-		thumb = { t0, t1 },
+		scroll = geometry.scroll_rows(lay.total, rows),
+		above = above,
 		marks = list,
 		marks_key = marks_key,
 		cursor = cursor,
-		cursor_h = f,
 	}
 	show(bar, info)
 	if not bar.fwin then
