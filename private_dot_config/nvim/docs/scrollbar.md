@@ -9,10 +9,11 @@ pack-local/scrollbar (own plugin; details: [../pack-local/scrollbar/specs/index.
 - Not in floats, terminals, pickers, the diff-view file tree or dashboards.
 
 ## How it looks
-- In Kitty / Ghostty / herdr (and tmux with passthrough): a Kitty graphics image — a thin rounded thumb on the right, git changes in a left lane, diagnostics and search matches in the middle, the cursor as a short line across.
-- Elsewhere (Neovide, terminals without Kitty graphics): block characters — the thumb in the right half of the cell to half a row, a mark in the left half.
-- The bar sits over the window's last text column; rows where it draws nothing show the text (and the `»` marker) underneath.
-- Colours follow the theme (`PmenuThumb`, `Diagnostic*`, `GitSigns*`, `Search`, `CursorLineNr`); override with the `Scrollbar*` highlight groups.
+- A track from top to bottom with the thumb moving inside it. Marks are small ticks along the track's edges: git changes on the left, diagnostics and search matches on the right; the cursor is a short line across the thumb.
+- In Kitty / Ghostty / herdr (and tmux with passthrough): drawn as a Kitty graphics image (rounded track and thumb, exact mark positions).
+- Elsewhere (Neovide, terminals without Kitty graphics): block characters — the thumb in whole cells to half a row, ticks as `▏` / `▕`.
+- The bar covers the window's last text column (the `»` marker there is hidden while the bar shows).
+- Colours follow the theme (`PmenuSbar` track, `PmenuThumb` thumb, `Diagnostic*`, `GitSigns*`, `Search`, `CursorLineNr`); override with the `Scrollbar*` highlight groups.
 
 ## Keys and commands
 - `<leader>ts` / `:ScrollbarToggle`: hide or show the bars.

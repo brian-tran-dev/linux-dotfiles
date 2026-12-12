@@ -67,39 +67,50 @@ test("thumb: proportional, at least the minimum, none when it all fits", functio
 	assert(t, "scrolled past a short end still shows")
 end)
 
-test("cells: thumb to half a row, marks on the left, priority", function()
+test("cells: track everywhere, thumb to half a row, marks as edge ticks", function()
 	local out = cells.layout(4, { 0.5, 2.5 }, {})
-	eq(out[1][1], "▗", "lower half")
-	eq(out[2][1], "▐", "full")
-	eq(out[3][1], "▝", "upper half")
-	eq(out[4][1], " ", "blank")
-	out = cells.layout(4, { 0, 1 }, { { 0.2, 0.3, "hint" }, { 0.1, 0.2, "error" }, { 3, 3.1, "add" } })
-	eq(out[1][1], "▌", "mark")
+	eq(out[1][1], "▄", "lower half")
+	eq(out[2][1], "█", "full")
+	eq(out[3][1], "▀", "upper half")
+	eq(out[4][1], " ", "track")
+	eq(out[4][2], "track", "track cell")
+	eq(out[2][2], "thumb", "thumb cell")
+	out = cells.layout(4, { 0, 1 }, { { 0.2, 0.3, "hint" }, { 0.1, 0.2, "error" }, { 3, 3.1, "add" }, { 0.5, 0.6, "cursor" } })
+	eq(out[1][1], "▕", "diagnostic tick on the right edge")
 	eq(out[1][2], "error", "most important wins")
-	eq(out[1][3], true, "beside the thumb")
-	eq(out[4][2], "add", "git mark")
-	eq(out[4][3], false, "off the thumb")
+	eq(out[1][3], true, "on the thumb")
+	eq(out[4][1], "▏", "git tick on the left edge")
+	eq(out[4][3], false, "on the track")
+	out = cells.layout(4, { 0, 2 }, { { 1.2, 1.3, "cursor" } })
+	eq(out[2][1], "━", "cursor: a line across the thumb")
 end)
 
-test("image lanes stay inside the cell and apart", function()
-	for w = 6, 24 do
+test("image lanes: thumb inside the track, ticks beside it, all inside the cell", function()
+	for w = 6, 30 do
 		local l = image.lanes(w)
-		assert(l.git[1] == 0 and l.git[2] <= l.mid[1], "git before mid at " .. w)
-		assert(l.mid[2] <= l.thumb[1], "mid before thumb at " .. w)
-		assert(l.thumb[2] <= w and l.thumb[2] > l.thumb[1], "thumb inside at " .. w)
+		assert(l.track[1] >= 0 and l.track[2] <= w and l.track[2] > l.track[1], "track inside at " .. w)
+		assert(l.thumb[1] >= l.track[1] and l.thumb[2] <= l.track[2], "thumb in the track at " .. w)
+		assert(l.thumb[2] - l.thumb[1] >= 2, "thumb at least 2 px at " .. w)
+		assert(l.left[1] == l.track[1] and l.right[2] == l.track[2], "ticks on the edges at " .. w)
 	end
 end)
 
-test("image raster: transparent but for the drawn rows, marks in their lanes", function()
-	local pal = { thumb = { 100, 100, 100, 215 }, error = { 255, 0, 0, 255 }, add = { 0, 255, 0, 255 }, cursor = { 255, 255, 255, 255 } }
-	local w, ch, rows = 10, 20, 10
+test("image raster: track top to bottom, thumb on it, ticks on the edges", function()
+	local pal = {
+		track = { 50, 50, 50, 255 },
+		thumb = { 150, 150, 150, 255 },
+		error = { 255, 0, 0, 255 },
+		add = { 0, 255, 0, 255 },
+		cursor = { 255, 255, 255, 255 },
+	}
+	local w, ch, rows = 21, 64, 10
 	local rgba, used = image.raster({
 		w = w,
 		h = ch * rows,
 		ch = ch,
-		thumb = { 40, 100 },
-		marks = { { 150, 151, "error" }, { 170, 190, "add" } },
-		cursor = 60,
+		thumb = { 128, 320 },
+		marks = { { 450, 451, "error" }, { 520, 560, "add" } },
+		cursor = 200,
 		palette = pal,
 	})
 	eq(#rgba, w * ch * rows * 4, "size")
@@ -108,16 +119,18 @@ test("image raster: transparent but for the drawn rows, marks in their lanes", f
 		return { rgba:byte(i + 1, i + 4) }
 	end
 	local l = image.lanes(w)
-	eq(px(l.thumb[1] + 1, 70)[4], 215, "thumb body")
-	eq(px(l.thumb[1] + 1, 20)[4], 0, "above the thumb")
-	local e = px(l.mid[1], 150)
-	assert(e[1] == 255 and e[4] == 255, "error in the middle lane")
-	eq(px(l.git[1], 150)[4], 0, "not in the git lane")
-	eq(px(l.git[1], 180)[2], 255, "add in the git lane")
-	eq(px(0, 60)[1], 255, "cursor across")
-	assert(used[2] and used[3] and used[4], "thumb rows")
-	assert(used[7] and used[8] and used[9], "mark rows")
-	assert(not used[0] and not used[1], "empty rows")
+	local mid = math.floor((l.track[1] + l.track[2]) / 2)
+	eq(px(mid, 40)[1], 50, "track above the thumb")
+	eq(px(mid, 600)[1], 50, "track below the thumb")
+	eq(px(0, 300)[4], 0, "outside the track: transparent")
+	eq(px(mid, 250)[1], 150, "thumb")
+	eq(px(mid, 200)[1], 255, "cursor line across the thumb")
+	eq(px(l.right[1], 450)[1], 255, "error tick on the right edge")
+	eq(px(mid, 450)[1], 50, "not across the track")
+	eq(px(l.left[1], 540)[2], 255, "add tick on the left edge")
+	for r = 0, rows - 1 do
+		assert(used[r], "every row drawn: " .. r)
+	end
 end)
 
 ----------------------------------------------------------------------------------------
@@ -164,7 +177,7 @@ test("a long file gets a bar over its last column, below a winbar", function()
 	eq(cfg.col, api.nvim_win_get_width(win) - 1, "last column")
 	eq(cfg.focusable, false, "not focusable")
 	eq(cfg.height, vim.fn.getwininfo(win)[1].height, "height")
-	eq(vim.wo[bar.fwin].winblend, 100, "see-through")
+	eq(vim.wo[bar.fwin].winblend, 100, "blended float: drawn cells use blend = 0")
 	vim.wo[win].winbar = "bar"
 	sb.request(win)
 	bar_of(win)
@@ -299,7 +312,7 @@ test("marks: diagnostics, search while highlighted, cursor", function()
 	eq(s.diag[2][2], "error", "most severe")
 	local rows = #bar_lines(bar)
 	local r900 = math.floor(899 / 1000 * rows)
-	eq(bar_lines(bar)[r900 + 1], "▌", "error mark row")
+	eq(bar_lines(bar)[r900 + 1], "▕", "error mark row")
 	vim.o.hlsearch = true
 	vim.fn.setreg("/", "line 5\\d\\d$")
 	vim.cmd("let v:hlsearch = 1")
@@ -373,8 +386,9 @@ test("image renderer: placeholders on drawn rows only, alternating ids, no resen
 	local bar = bar_of(win)
 	eq(bar.mode, "kitty", "image mode")
 	local ls = bar_lines(bar)
-	assert(vim.startswith(ls[1], kitty.PLACEHOLDER), "thumb row is a placeholder")
-	eq(ls[#ls], " ", "empty row stays blank (see-through)")
+	for r, l in ipairs(ls) do
+		assert(vim.startswith(l, kitty.PLACEHOLDER), "every row shows the image (track): " .. r)
+	end
 	local marks_ = api.nvim_buf_get_extmarks(bar.fbuf, -1, 0, -1, { details = true })
 	local g = marks_[1][4].hl_group
 	local def = api.nvim_get_hl(0, { name = g })
@@ -408,7 +422,7 @@ end)
 -- The screen as a terminal gets it
 ----------------------------------------------------------------------------------------
 
-test("screen: blank bar rows show the text below; drawn cells keep their colours", function()
+test("screen: track from top to bottom, thumb on it, exact colours", function()
 	local S = dofile(here .. "/lib/screen.lua")
 	local s = S.new(60, 12)
 	local ok, err = pcall(function()
@@ -425,6 +439,7 @@ test("screen: blank bar rows show the text below; drawn cells keep their colours
 			for i = 1, 25 do l[i] = ("%03d "):format(i) .. string.rep("x", 100) end
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, l)
 			vim.api.nvim_set_hl(0, "ScrollbarThumb", { fg = "#a0a0a0" })
+			vim.api.nvim_set_hl(0, "ScrollbarTrack", { fg = "#303030" })
 			vim.api.nvim_set_hl(0, "ScrollbarCursor", { fg = "#ffffff" })
 			require("scrollbar").setup({ renderer = "cells" })
 			require("scrollbar")._flush()
@@ -435,14 +450,16 @@ test("screen: blank bar rows show the text below; drawn cells keep their colours
 		s:sync()
 		local last = s.cols - 1
 		local top = s:cell(0, last, true)
-		eq(top.text, "▌", "cursor mark on the first row")
+		eq(top.text, "━", "cursor line on the first row")
 		eq(top.fg, 0xffffff, "cursor colour")
 		eq(top.bg, 0xa0a0a0, "thumb colour behind it")
 		local thumb = s:cell(1, last, true)
-		eq(thumb.text, "▐", "thumb")
+		eq(thumb.text, "█", "thumb")
 		eq(thumb.fg, 0xa0a0a0, "thumb colour exact")
-		local below = s:cell(8, last, true)
-		eq(below.text, "»", "the extends marker shows through a blank bar row")
+		local track = s:cell(8, last, true)
+		eq(track.text, " ", "track below the thumb")
+		eq(track.bg, 0x303030, "track colour exact, down to the last row")
+		eq(s:cell(9, last, true).bg, 0x303030, "last row of the window: track")
 	end)
 	s:close()
 	assert(ok, err)

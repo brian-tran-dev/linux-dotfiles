@@ -1,26 +1,32 @@
 -- Image raster for the Kitty renderer (specs/rendering.md "Images"): one RGBA image
--- the size of the bar in pixels. Three lanes across the cell: git changes on the left,
--- diagnostics and search matches in the middle, a thin rounded thumb on the right; the
--- cursor is a short line across all three. Marks sit at their exact pixel rows (at
--- least a few pixels tall); the thumb's ends are anti-aliased.
+-- the size of the bar in pixels. A rounded track from top to bottom, the thumb as a
+-- rounded bar inside it, and the marks as small ticks along the track's edges, beside
+-- the thumb: git changes on the left edge, diagnostics and search matches on the
+-- right. The cursor is a short line across the thumb. Marks sit at their exact pixel
+-- rows (at least a few pixels tall); every edge is anti-aliased.
 local M = {}
 
 local ffi_ok, ffi = pcall(require, "ffi")
 
-local MID_ORDER = { "hint", "info", "search", "warn", "error" } -- drawn in order: last wins
+local RIGHT_ORDER = { "hint", "info", "search", "warn", "error" } -- drawn in order: last wins
 local GIT = { add = true, change = true, delete = true }
 
---- Lane edges in pixels for a cell `w` pixels wide.
+--- Horizontal layout in pixels for a cell `w` pixels wide: the track, the thumb inside
+--- it, and the two tick lanes between the track's edges and the thumb.
 function M.lanes(w)
-	local gw = math.max(2, math.floor(w * 0.22 + 0.5))
-	local mw = math.max(2, math.floor(w * 0.3 + 0.5))
-	local mid0 = gw + 1
-	local mid1 = math.min(mid0 + mw, w)
-	local tw = math.max(2, math.floor(w * 0.32 + 0.5))
-	local t1 = math.max(w - 1, mid1 + 1)
-	local t0 = math.max(t1 - tw, mid1)
-	t1 = math.min(t1, w)
-	return { git = { 0, gw }, mid = { mid0, mid1 }, thumb = { t0, t1 } }
+	local pad = math.max(1, math.floor(w * 0.14 + 0.5))
+	local track = { pad, w - pad }
+	local tw = track[2] - track[1]
+	local gap = math.max(1, math.floor(tw * 0.2 + 0.5))
+	if tw - 2 * gap < 2 then
+		gap = math.max(0, math.floor((tw - 2) / 2))
+	end
+	return {
+		track = track,
+		thumb = { track[1] + gap, track[2] - gap },
+		left = { track[1], track[1] + math.max(gap, 1) },
+		right = { track[2] - math.max(gap, 1), track[2] },
+	}
 end
 
 --- RGBA pixels (string) for `s` = { w, h, ch, thumb = { top, bottom } (pixels,
@@ -32,94 +38,137 @@ function M.raster(s)
 	local w, h = s.w, s.h
 	local stride = w * 4
 	local px = ffi.new("uint8_t[?]", w * h * 4)
-	local used = {}
 	local pal = s.palette
-
-	local function rect(x0, x1, y0, y1, c)
-		y0, y1 = math.max(0, y0), math.min(h, y1)
-		x0, x1 = math.max(0, x0), math.min(w, x1)
-		if y1 <= y0 or x1 <= x0 or not c then
-			return
-		end
-		local r, g, b, a = c[1], c[2], c[3], c[4] or 255
-		for y = y0, y1 - 1 do
-			local i = y * stride + x0 * 4
-			for _ = x0, x1 - 1 do
-				px[i], px[i + 1], px[i + 2], px[i + 3] = r, g, b, a
-				i = i + 4
-			end
-			used[y] = true
-		end
-	end
-
-	local min_mark = math.max(2, math.floor(s.ch / 7 + 0.5))
-	--- pixel rows of a mark: its exact span, at least min_mark, kept inside the image
-	local function span(top, bottom, min)
-		local y0 = math.floor(top)
-		local y1 = math.max(math.ceil(bottom), y0 + min)
-		if y1 > h then
-			y0, y1 = math.max(0, h - min), h
-		end
-		return y0, y1
-	end
-
 	local lanes = M.lanes(w)
 
-	-- thumb: a rounded bar (signed distance to a capsule), anti-aliased
-	if s.thumb and pal.thumb then
-		local t0, t1 = lanes.thumb[1], lanes.thumb[2]
-		local top, bottom = s.thumb[1], math.max(s.thumb[2], s.thumb[1] + (t1 - t0))
-		local cx, cy = (t0 + t1) / 2, (top + bottom) / 2
-		local r = (t1 - t0) / 2
+	--- paint colour c over pixel (x, y) with coverage cov (0..1), alpha-blended
+	local function over(x, y, c, cov)
+		local a = (c[4] or 255) / 255 * cov
+		if a <= 0 then
+			return
+		end
+		local i = y * stride + x * 4
+		if a >= 1 or px[i + 3] == 0 then -- covers it, or nothing below: plain write
+			px[i], px[i + 1], px[i + 2], px[i + 3] = c[1], c[2], c[3], math.floor(a * 255 + 0.5)
+			return
+		end
+		local da = px[i + 3] / 255
+		local oa = a + da * (1 - a)
+		if oa <= 0 then
+			return
+		end
+		for k = 0, 2 do
+			px[i + k] = math.floor((c[k + 1] * a + px[i + k] * da * (1 - a)) / oa + 0.5)
+		end
+		px[i + 3] = math.floor(oa * 255 + 0.5)
+	end
+
+	--- a vertical capsule over x0..x1, y top..bottom (fractions), anti-aliased. Rows of
+	--- its straight middle are all alike: the first one is painted, the others copied
+	--- (only inside rows `same0..same1`, where what lies below is alike too).
+	local function capsule(x0, x1, top, bottom, c, same0, same1)
+		if not c or x1 <= x0 or bottom <= top then
+			return
+		end
+		local r = (x1 - x0) / 2
+		local cx, cy = (x0 + x1) / 2, (top + bottom) / 2
 		local hy = math.max((bottom - top) / 2 - r, 0)
-		local c = pal.thumb
-		local alpha = c[4] or 255
+		local seg, bytes = nil, (x1 - x0) * 4
 		for y = math.max(0, math.floor(top)), math.min(h, math.ceil(bottom)) - 1 do
 			local qy = math.abs(y + 0.5 - cy) - hy
-			local i = y * stride + t0 * 4
-			for x = t0, t1 - 1 do
-				local qx = math.abs(x + 0.5 - cx)
-				local d
-				if qy > 0 then
-					d = math.sqrt(qx * qx + qy * qy) - r
-				else
-					d = qx - r
+			local body = qy <= -0.5 and y >= same0 and y < same1
+			if body and seg then
+				ffi.copy(px + y * stride + x0 * 4, seg, bytes)
+			else
+				for x = x0, x1 - 1 do
+					local qx = math.abs(x + 0.5 - cx)
+					local d = qy > 0 and math.sqrt(qx * qx + qy * qy) - r or qx - r
+					local cov = math.min(math.max(0.5 - d, 0), 1)
+					if cov > 0 then
+						over(x, y, c, cov)
+					end
 				end
-				local cov = math.min(math.max(0.5 - d, 0), 1)
-				if cov > 0 then
-					px[i], px[i + 1], px[i + 2], px[i + 3] = c[1], c[2], c[3], math.floor(alpha * cov + 0.5)
-					used[y] = true
+				if body then
+					seg = ffi.new("uint8_t[?]", bytes)
+					ffi.copy(seg, px + y * stride + x0 * 4, bytes)
 				end
-				i = i + 4
 			end
 		end
 	end
 
-	-- git lane
+	--- a rectangle over x0..x1, y top..bottom (fractions: partial rows blend)
+	local function rect(x0, x1, top, bottom, c)
+		if not c then
+			return
+		end
+		for y = math.max(0, math.floor(top)), math.min(h, math.ceil(bottom)) - 1 do
+			local cov = math.min(bottom, y + 1) - math.max(top, y)
+			if cov > 0 then
+				for x = math.max(0, x0), math.min(w, x1) - 1 do
+					over(x, y, c, cov)
+				end
+			end
+		end
+	end
+
+	local min_mark = math.max(2, s.ch / 6)
+	--- a mark's rows: its exact span, at least min_mark tall, kept inside the image
+	local function span(top, bottom)
+		if bottom - top < min_mark then
+			local mid = (top + bottom) / 2
+			top, bottom = mid - min_mark / 2, mid + min_mark / 2
+		end
+		if top < 0 then
+			top, bottom = 0, bottom - top
+		end
+		if bottom > h then
+			top, bottom = top - (bottom - h), h
+		end
+		return top, bottom
+	end
+
+	-- track: full height
+	local tr = (lanes.track[2] - lanes.track[1]) / 2
+	capsule(lanes.track[1], lanes.track[2], 0, h, pal.track, 0, h)
+	-- thumb: at least as tall as it is wide, so it stays a rounded bar
+	if s.thumb then
+		local t0, t1 = lanes.thumb[1], lanes.thumb[2]
+		local top, bottom = s.thumb[1], s.thumb[2]
+		local min = t1 - t0
+		if bottom - top < min then
+			local mid = (top + bottom) / 2
+			top, bottom = math.max(0, mid - min / 2), math.min(h, mid + min / 2)
+		end
+		-- below its middle lies the track's straight part (not its rounded ends)
+		capsule(t0, t1, top, bottom, pal.thumb, math.ceil(tr) + 1, h - math.ceil(tr) - 1)
+	end
+	-- ticks along the edges, beside the thumb
 	for _, m in ipairs(s.marks) do
 		if GIT[m[3]] then
-			local y0, y1 = span(m[1], m[2], min_mark)
-			rect(lanes.git[1], lanes.git[2], y0, y1, pal[m[3]])
+			local t, b = span(m[1], m[2])
+			rect(lanes.left[1], lanes.left[2], t, b, pal[m[3]])
 		end
 	end
-	-- middle lane, the most important kind drawn last
-	for _, kind in ipairs(MID_ORDER) do
+	for _, kind in ipairs(RIGHT_ORDER) do
 		for _, m in ipairs(s.marks) do
 			if m[3] == kind then
-				local y0, y1 = span(m[1], m[2], min_mark)
-				rect(lanes.mid[1], lanes.mid[2], y0, y1, pal[kind])
+				local t, b = span(m[1], m[2])
+				rect(lanes.right[1], lanes.right[2], t, b, pal[kind])
 			end
 		end
 	end
-	-- cursor: across the lanes
+	-- cursor: a short line across the thumb
 	if s.cursor and pal.cursor then
-		local y0, y1 = span(s.cursor, s.cursor, math.max(2, math.floor(s.ch / 10 + 0.5)))
-		rect(0, w, y0, y1, pal.cursor)
+		local t, b = span(s.cursor, s.cursor)
+		local lh = math.max(2, s.ch / 16)
+		local mid = (t + b) / 2
+		rect(lanes.thumb[1], lanes.thumb[2], mid - lh / 2, mid + lh / 2, pal.cursor)
 	end
 
+	-- every row holds the track
 	local rows = {}
-	for y in pairs(used) do
-		rows[math.floor(y / s.ch)] = true
+	for r = 0, math.ceil(h / s.ch) - 1 do
+		rows[r] = true
 	end
 	return ffi.string(px, w * h * 4), rows
 end

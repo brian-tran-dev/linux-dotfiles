@@ -133,9 +133,10 @@ local function show(bar, info)
 		floats[fwin] = bar.win
 		bar.cfg_key = cfg.row .. ":" .. cfg.col .. ":" .. cfg.height
 		local wo = vim.wo[fwin]
-		-- fully see-through: blank rows show the text below; drawn cells use blend = 0
+		-- every cell is drawn with a blend = 0 group (exact colours); a cell left without
+		-- one shows the text below instead of a block of background
 		wo.winblend = 100
-		wo.winhighlight = "Normal:ScrollbarTrack,NormalNC:ScrollbarTrack,NormalFloat:ScrollbarTrack,EndOfBuffer:ScrollbarTrack"
+		wo.winhighlight = "Normal:ScrollbarFloat,NormalNC:ScrollbarFloat,NormalFloat:ScrollbarFloat,EndOfBuffer:ScrollbarFloat"
 		wo.wrap = false
 	end
 	busy = false
@@ -282,7 +283,10 @@ local function draw_cells(bar, frame)
 		api.nvim_buf_set_lines(bar.fbuf, 0, -1, false, lines)
 	end
 	for r, c in ipairs(out) do
-		local g = c[1] ~= " " and hl.cell_name(c[2] or "thumb", c[2] ~= nil and c[3]) or nil
+		-- marks on the thumb take its colour behind them; the thumb's own cells and the
+		-- track sit on the track's colour
+		local mark = c[2] ~= "thumb" and c[2] ~= "track"
+		local g = hl.cell_name(c[2], mark and c[3])
 		if hls[r] ~= g or changed then
 			if g then
 				api.nvim_buf_set_extmark(bar.fbuf, ns, r - 1, 0, { id = r, end_col = #c[1], hl_group = g, strict = false })

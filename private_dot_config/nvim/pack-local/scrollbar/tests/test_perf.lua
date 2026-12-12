@@ -198,6 +198,17 @@ if image.available then
 		end),
 		2.0
 	)
+	local big_marks = {}
+	for i, m in ipairs(mlist) do
+		big_marks[i] = { m[1] * 3.2, m[2] * 3.2, m[3] }
+	end
+	budget(
+		"image raster (21x3200 px: 50 rows of 64 px, 1000 marks)",
+		median(50, function()
+			image.raster({ w = 21, h = 3200, ch = 64, thumb = { 640, 1024 }, marks = big_marks, cursor = 800, palette = hl.palette })
+		end),
+		2.0
+	)
 end
 
 print(("scrollbar perf: %d passed, %d failed"):format(passed, failed))
