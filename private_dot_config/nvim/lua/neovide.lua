@@ -19,5 +19,8 @@ if vim.g.neovide then
 	vim.o.guifont = "JetBrainsMonoNL Nerd Font Mono:h13"
 
 	vim.g.neovide_fullscreen = true
+	-- No drop shadow around floating windows. Neovide cannot skip one window, and
+	-- on the one-column scrollbar float it shows as dark bands on both sides.
+	vim.g.neovide_floating_shadow = false
 	vim.g.neovide_input_ime = true
 end

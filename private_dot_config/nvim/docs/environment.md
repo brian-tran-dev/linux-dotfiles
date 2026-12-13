@@ -8,7 +8,7 @@
 - `lua/init_python_loader.lua` bootstraps a venv at `~/.local/share/nvim/python_venv` with `uv` and points `python3_host_prog` to it.
 
 ## Neovide
-- `lua/neovide.lua`: fullscreen, IME input, `<C-=>`/`<C-->`/`<C-0>` scale, `/tmp/*/screen.txt` opens at the bottom.
+- `lua/neovide.lua`: fullscreen, IME input, no drop shadow on floating windows (it drew dark bands beside the scrollbar), `<C-=>`/`<C-->`/`<C-0>` scale, `/tmp/*/screen.txt` opens at the bottom.
 
 ## IBus (Vietnamese input)
 - `lua/config/ibus.lua`: outside insert mode IBus is held on English (`xkb:us::eng`), so Bamboo/Telex cannot turn normal-mode keys into letters (`dd` → `đ`). Entering insert or terminal mode restores the engine used there last time.
