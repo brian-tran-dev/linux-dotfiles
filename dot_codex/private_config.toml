@@ -1,9 +1,15 @@
 plan_mode_reasoning_effort = "xhigh"
 model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "workspace-write"
 [tui]
 screen_reader_detection_done = true
 sidebar_width_percent = 54
+status_line = ["current-dir", "task-progress", "model-with-reasoning", "approval-mode", "weekly-limit"]
+status_line_use_colors = true
+copy_on_select_clear_selection = false
 
 [projects."/home/tpakhoa/Project/pmso"]
 trust_level = "trusted"
@@ -32,9 +38,9 @@ close_transcript = "leader w"
 
 [tui.presets]
 1 = { label = "Choose model", input = "/model" }
-2 = { label = "High reasoning", input = "/model --reasoning=high" }
-3 = { label = "Medium reasoning", input = "/model --reasoning=medium" }
-4 = { label = "Low reasoning", input = "/model --reasoning=low" }
+2 = { label = "xHigh", input = "/model --reasoning=xhigh" }
+3 = { label = "High", input = "/model --reasoning=high" }
+4 = { label = "Medium", input = "/model --reasoning=medium" }
 
 [tui.model_availability_nux]
 "gpt-6.1-sol" = 4
@@ -43,6 +49,3 @@ close_transcript = "leader w"
 command = "npx"
 args = ["--yes", "@playwright/mcp@0.0.87", "--browser", "chrome", "--isolated"]
 startup_timeout_sec = 60
-
-[mcp_servers.openpencil]
-url = "http://127.0.0.1:7600/mcp"
