@@ -2,8 +2,8 @@
 -- scopes the view is inside (functions, classes, headings, ...) stay at the top of the
 -- window while you scroll through them, up to 5 lines and a quarter of the window.
 -- Each sticky line is a one-row float showing the real buffer at that line, so it is
--- highlighted exactly as the text (treesitter, LSP, conceal, ...). Visual only, plus a
--- key to jump to one.
+-- highlighted exactly as the text (treesitter, LSP, conceal, ...). A click or a key
+-- jumps to one (specs/behavior.md "Mouse", "Jump to a sticky line").
 local api = vim.api
 local model = require("sticky_scroll.model")
 local state = require("sticky_scroll.state")
@@ -36,6 +36,9 @@ local last_keys = "" -- the last two keys typed: zt and z<CR> are told from a sc
 local key_ns = api.nvim_create_namespace("pack_local_sticky_scroll_keys")
 local edit_timer
 local edited = {}
+local pressed = false -- a press on a sticky line: its drag and release are swallowed too
+local last_click -- { row, col, time } of that press: its double clicks are swallowed
+local hovered -- { win, i }: the sticky line under the mouse ('mousemoveevent')
 
 -- every group a float would draw with, mapped to the sticky ones
 local function whl(text, nr)
@@ -55,8 +58,16 @@ local function whl(text, nr)
 end
 local WHL = whl("StickyScroll", "StickyScrollLineNumber")
 local WHL_BOTTOM = whl("StickyScrollBottom", "StickyScrollLineNumberBottom")
-local WHL_FOCUS = whl("StickyScrollFocus", "StickyScrollFocus")
-local WHL_FOCUS_BOTTOM = whl("StickyScrollFocusBottom", "StickyScrollFocusBottom")
+local WHL_HOVER = whl("StickyScrollHover", "StickyScrollHover")
+local WHL_HOVER_BOTTOM = whl("StickyScrollHoverBottom", "StickyScrollHoverBottom")
+
+-- the one under the mouse, else plain; the last one keeps the shadow under it
+local function whl_for(st, i, n)
+	if st.hover == i then
+		return i == n and WHL_HOVER_BOTTOM or WHL_HOVER
+	end
+	return i == n and WHL_BOTTOM or WHL
+end
 
 ----------------------------------------------------------------------------------------
 -- Colours (specs/rendering.md)
@@ -65,12 +76,39 @@ local WHL_FOCUS_BOTTOM = whl("StickyScrollFocusBottom", "StickyScrollFocusBottom
 local function hl_refresh()
 	api.nvim_set_hl(0, "StickyScroll", { link = "Normal", default = true })
 	api.nvim_set_hl(0, "StickyScrollLineNumber", { link = "LineNr", default = true })
-	api.nvim_set_hl(0, "StickyScrollFocus", { link = "CursorLine", default = true })
+	-- VS Code's editorStickyScrollHover; CursorLine here
+	api.nvim_set_hl(0, "StickyScrollHover", { link = "CursorLine", default = true })
 	-- VS Code's editorStickyScroll.shadow (scrollbar.shadow): #000000 dark, #dddddd light
 	api.nvim_set_hl(0, "StickyScrollShadow", {
 		fg = vim.o.background == "light" and "#dddddd" or "#000000",
 		default = true,
 	})
+end
+
+-- The last line's groups are copies of the others with the shadow underline: made
+-- again whenever those change (a theme, or the config's own highlights set after this
+-- plugin loaded), checked on every draw.
+local SOURCES = { "StickyScroll", "StickyScrollLineNumber", "StickyScrollHover", "StickyScrollShadow" }
+local derived_key
+local function hl_sync()
+	local parts = {}
+	for i, name in ipairs(SOURCES) do
+		local a = api.nvim_get_hl(0, { name = name, link = false })
+		parts[i] = table.concat({
+			a.fg or "",
+			a.bg or "",
+			a.sp or "",
+			a.bold and "b" or "",
+			a.italic and "i" or "",
+			a.reverse and "r" or "",
+			a.underline and "u" or "",
+		}, ",")
+	end
+	local key = table.concat(parts, "|")
+	if key == derived_key then
+		return
+	end
+	derived_key = key
 	local shadow = api.nvim_get_hl(0, { name = "StickyScrollShadow", link = false }).fg
 	local function bottom(name, from)
 		local a = api.nvim_get_hl(0, { name = from, link = false })
@@ -80,7 +118,7 @@ local function hl_refresh()
 	end
 	bottom("StickyScrollBottom", "StickyScroll")
 	bottom("StickyScrollLineNumberBottom", "StickyScrollLineNumber")
-	bottom("StickyScrollFocusBottom", "StickyScrollFocus")
+	bottom("StickyScrollHoverBottom", "StickyScrollHover")
 end
 
 ----------------------------------------------------------------------------------------
@@ -113,6 +151,12 @@ end
 -- Floats
 ----------------------------------------------------------------------------------------
 
+-- Other plugins drawing window-scoped decorations (diff-view) add the floats to their
+-- namespaces: the event says which window's floats changed, M.floats(win) lists them.
+local function announce(win)
+	pcall(api.nvim_exec_autocmds, "User", { pattern = "StickyScrollFloats", data = { win = win }, modeline = false })
+end
+
 local function close_float(st, i)
 	local f = st.floats[i]
 	st.floats[i], st.fs[i] = nil, nil
@@ -136,8 +180,15 @@ end
 local function remove(win)
 	local st = wins[win]
 	if st then
+		local had = st.floats[1] ~= nil
 		hide(st)
 		wins[win] = nil
+		if hovered and hovered.win == win then
+			hovered = nil
+		end
+		if had then
+			announce(win)
+		end
 	end
 end
 
@@ -189,20 +240,55 @@ end
 -- else blank.
 local function gutter(win, info)
 	local wo = vim.wo[win]
+	local stc = wo.statuscolumn
 	return {
 		textoff = info.textoff,
 		num = wo.number or wo.relativenumber,
 		rel = wo.relativenumber,
+		stc = stc ~= "" and stc or nil,
 		conceal = wo.conceallevel,
-		key = info.textoff .. ":" .. tostring(wo.number) .. tostring(wo.relativenumber) .. ":" .. wo.conceallevel,
+		key = info.textoff
+			.. ":"
+			.. tostring(wo.number)
+			.. tostring(wo.relativenumber)
+			.. ":"
+			.. wo.conceallevel
+			.. ":"
+			.. stc,
 	}
+end
+
+local function esc(text)
+	return (text:gsub("%%", "%%%%"))
+end
+
+-- A window with its own 'statuscolumn' (diff-view's single view: old and new numbers):
+-- what it shows for `line`, as fixed text with its highlights for the float's.
+local function stc_text(win, g, line)
+	local ok, r = pcall(api.nvim_eval_statusline, g.stc, { winid = win, use_statuscol_lnum = line, highlights = true })
+	if not ok or type(r) ~= "table" then
+		return string.rep(" ", g.textoff)
+	end
+	local str, hls = r.str or "", r.highlights or {}
+	local out = {}
+	local first = hls[1] and hls[1].start or #str
+	if first > 0 then
+		out[#out + 1] = esc(str:sub(1, first))
+	end
+	for k, h in ipairs(hls) do
+		local stop = hls[k + 1] and hls[k + 1].start or #str
+		local grp = h.group and h.group ~= "" and ("%#" .. h.group .. "#") or "%*"
+		out[#out + 1] = grp .. esc(str:sub(h.start + 1, stop))
+	end
+	out[#out + 1] = "%*" .. string.rep(" ", math.max(0, g.textoff - (r.width or 0)))
+	return table.concat(out)
 end
 
 local function apply_gutter(f, g)
 	local wo = vim.wo[f]
 	busy = true
 	local t = g.textoff
-	if g.num and t >= 1 then
+	if (g.num or g.stc) and t >= 1 then
 		wo.number = true
 		wo.relativenumber = false
 		wo.numberwidth = math.min(t, 20)
@@ -225,6 +311,10 @@ local function rel_number(f, line, cur)
 end
 
 local function draw(st, win, info, view, lines)
+	if lines[1] then
+		hl_sync()
+	end
+	local before = table.concat(st.floats, ",")
 	local n = #lines
 	local buf = info.bufnr
 	for i = #st.floats, n + 1, -1 do
@@ -240,7 +330,7 @@ local function draw(st, win, info, view, lines)
 			close_float(st, i)
 			f = nil
 		end
-		local row = (info.winbar or 0) + i - 1
+		local row = i - 1 -- relative="win" rows start below the winbar
 		if not f then
 			f = open_float(win, buf, row, width)
 			if not f then
@@ -261,22 +351,25 @@ local function draw(st, win, info, view, lines)
 		end
 		if fs.gkey ~= g.key then
 			apply_gutter(f, g)
-			fs.gkey, fs.rel = g.key, nil
+			fs.gkey, fs.rel, fs.stc = g.key, nil, nil
 		end
 		if fs.line ~= lines[i] or fs.leftcol ~= leftcol then
 			show_line(f, lines[i], leftcol)
 			fs.line, fs.leftcol = lines[i], leftcol
 		end
-		if g.rel and g.num and fs.rel ~= math.abs(lines[i] - cur) then
+		if g.stc then
+			local text = stc_text(win, g, lines[i])
+			if fs.stc ~= text then
+				busy = true
+				vim.wo[f].statuscolumn = text
+				busy = false
+				fs.stc = text
+			end
+		elseif g.rel and g.num and fs.rel ~= math.abs(lines[i] - cur) then
 			rel_number(f, lines[i], cur)
 			fs.rel = math.abs(lines[i] - cur)
 		end
-		local h
-		if st.focus == i then
-			h = i == n and WHL_FOCUS_BOTTOM or WHL_FOCUS
-		else
-			h = i == n and WHL_BOTTOM or WHL
-		end
+		local h = whl_for(st, i, n)
 		if fs.whl ~= h then
 			busy = true
 			vim.wo[f].winhighlight = h
@@ -285,6 +378,29 @@ local function draw(st, win, info, view, lines)
 		end
 	end
 	st.lines, st.n = lines, #st.floats
+	-- where they are on the screen, for clicks
+	st.geo = {
+		row = info.winrow + (info.winbar or 0),
+		col = info.wincol,
+		width = width,
+		textoff = info.textoff,
+	}
+	if table.concat(st.floats, ",") ~= before then
+		announce(win)
+	end
+end
+
+local function refresh_whl(st)
+	for i, f in ipairs(st.floats) do
+		local fs = st.fs[i]
+		local h = whl_for(st, i, st.n)
+		if fs and fs.whl ~= h and api.nvim_win_is_valid(f) then
+			busy = true
+			vim.wo[f].winhighlight = h
+			busy = false
+			fs.whl = h
+		end
+	end
 end
 
 ----------------------------------------------------------------------------------------
@@ -297,13 +413,18 @@ local function compute(win, info, view, max)
 	local top = info.topline
 	local nlines = api.nvim_buf_line_count(buf)
 	local bot = math.min(info.botline + 1, nlines) -- the last line, even partly shown
-	local root, name = model.get(buf, top, bot, M.options.models)
+	-- a window can ask for its own order (diff-view: both sides of a diff alike)
+	local order = vim.w[win].sticky_scroll_models
+	if type(order) ~= "table" then
+		order = M.options.models
+	end
+	local root, name = model.get(buf, top, bot, order)
 	if not root then
-		return {}, nil
+		return {}, {}, nil
 	end
 	local cands = state.candidates(root, top, bot, nlines)
 	if not cands[1] then
-		return {}, name
+		return {}, {}, name
 	end
 	local fc, fce = vim.fn.foldclosed, vim.fn.foldclosedend
 	-- scopes hidden in a closed fold (VS Code's filterHiddenRanges)
@@ -348,7 +469,8 @@ local function compute(win, info, view, max)
 		end
 		return th(win, { start_row = top - 1, end_row = l - 1 }).all - off
 	end
-	return state.pick(kept, top_of, bottom_of, max), name
+	local lines, ends = state.pick(kept, top_of, bottom_of, max)
+	return lines, ends, name
 end
 
 local function render(win)
@@ -363,7 +485,7 @@ local function render(win)
 		return -- drawn when its tab is entered
 	end
 	if not st then
-		st = { floats = {}, fs = {}, lines = {}, n = 0 }
+		st = { floats = {}, fs = {}, lines = {}, ends = {}, n = 0 }
 		wins[win] = st
 	end
 	local info = vim.fn.getwininfo(win)[1]
@@ -372,13 +494,14 @@ local function render(win)
 	end
 	local view = api.nvim_win_call(win, vim.fn.winsaveview)
 	local max = math.min(M.options.max_lines, math.floor(info.height * 0.25 + 0.5))
-	local lines, name = {}, nil
+	local lines, ends, name = {}, {}, nil
 	if max >= 1 then
 		api.nvim_win_call(win, function()
-			lines, name = compute(win, info, view, max)
+			lines, ends, name = compute(win, info, view, max)
 		end)
 	end
 	st.model = name
+	st.ends = ends
 	st.top = info.topline
 	draw(st, win, info, view, lines)
 end
@@ -388,7 +511,8 @@ end
 ----------------------------------------------------------------------------------------
 
 ---@param moved_only? boolean the cursor moved without the view: skip the redraw
-local function settle(win, moved_only)
+---@param to_top? boolean as after zt: the cursor line right below the sticky lines
+local function settle(win, moved_only, to_top)
 	if not moved_only then
 		render(win)
 	end
@@ -398,7 +522,7 @@ local function settle(win, moved_only)
 	end
 	local insert = api.nvim_get_mode().mode:find("^[iR]") ~= nil
 	-- zt / z<CR>: the line asked for goes right below the sticky lines
-	local to_top = last_keys == "zt" or last_keys == "z\r"
+	to_top = to_top or last_keys == "zt" or last_keys == "z\r"
 	last_keys = ""
 	for _ = 1, 6 do
 		local n = st.n
@@ -608,6 +732,7 @@ local function install()
 	end)
 	au("ColorScheme", function()
 		hl_refresh()
+		hl_sync()
 		request_tab()
 	end)
 	au({ "BufWipeout", "BufDelete" }, function(args)
@@ -616,51 +741,209 @@ local function install()
 end
 
 ----------------------------------------------------------------------------------------
--- Jump to a sticky line (VS Code's Focus Sticky Scroll, keyboard only)
+-- Jump to a sticky line: the keyboard (VS Code's Focus Sticky Scroll) and the mouse
 ----------------------------------------------------------------------------------------
 
---- Pick a sticky line of the current window: starts on the last one; k/j (or the
---- arrows) move, Enter jumps to it, Esc (or q) leaves.
+local function first_nonblank(buf, line)
+	local text = api.nvim_buf_get_lines(buf, line - 1, line, false)[1] or ""
+	return math.max(0, (text:find("%S") or 1) - 1)
+end
+
+--- Put the cursor on `line` of `win` (a jumplist entry first), at byte `col` (0-based),
+--- else on its first non-blank, then bring it out from under the sticky lines. A line
+--- above the view comes in right below them (VS Code reveals it with the least scroll;
+--- Neovim would centre a far one).
+local function jump(win, line, col)
+	if not api.nvim_win_is_valid(win) then
+		return
+	end
+	if api.nvim_get_mode().mode:find("^[vVsS\22\19]") then
+		vim.cmd("normal! \27") -- a click ends Visual mode, as on the text
+	end
+	if api.nvim_get_current_win() ~= win then
+		api.nvim_set_current_win(win)
+	end
+	local buf = api.nvim_win_get_buf(win)
+	line = math.max(1, math.min(line, api.nvim_buf_line_count(buf)))
+	local above = line < vim.fn.line("w0", win)
+	vim.cmd("normal! m'")
+	api.nvim_win_set_cursor(win, { line, col or first_nonblank(buf, line) })
+	if above then
+		vim.cmd("normal! zt")
+	end
+	settle(win, false, above)
+end
+
+--- Go to a sticky line of the current window: none, nothing; one, there at once;
+--- several, a picker (vim.ui.select) lists them as the header shows them.
 function M.focus()
 	local win = api.nvim_get_current_win()
 	local st = wins[win]
-	if not st or st.n == 0 then
+	local lines = st and vim.list_slice(st.lines, 1, st.n) or {}
+	if #lines == 0 then
+		return
+	elseif #lines == 1 then
+		return jump(win, lines[1])
+	end
+	local buf = api.nvim_win_get_buf(win)
+	local w = #tostring(lines[#lines])
+	local items = {}
+	for i, l in ipairs(lines) do
+		local text = vim.trim(api.nvim_buf_get_lines(buf, l - 1, l, false)[1] or "")
+		items[i] = { line = l, text = ("%" .. w .. "d  %s%s"):format(l, string.rep("  ", i - 1), text) }
+	end
+	vim.ui.select(items, {
+		prompt = "Sticky header",
+		kind = "sticky_scroll",
+		format_item = function(item)
+			return item.text
+		end,
+	}, function(item)
+		if item and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+			jump(win, item.line)
+		end
+	end)
+end
+
+-- The sticky line under the mouse (getmousepos()): its window, state and index.
+-- Floats over it (hover, completion, a mouse-enabled float) take the click instead.
+local function hit(p)
+	local win = p and p.winid
+	local st = win and wins[win]
+	if not st or st.n == 0 or not st.geo then
 		return
 	end
-	local up, down = vim.keycode("<Up>"), vim.keycode("<Down>")
-	local i = st.n
-	local target
-	while true do
-		st.focus = i
-		render(win)
-		vim.cmd.redraw()
-		local ok, key = pcall(vim.fn.getcharstr)
-		if not ok then
-			break
+	local g = st.geo
+	local i = p.screenrow - g.row + 1
+	if i < 1 or i > st.n or p.screencol < g.col or p.screencol >= g.col + g.width then
+		return
+	end
+	return win, st, i
+end
+
+-- The byte (0-based) under the mouse on sticky line i, nil on the gutter
+local function click_col(st, i, p)
+	local x = p.screencol - st.geo.col - st.geo.textoff
+	local f, fs = st.floats[i], st.fs[i]
+	if x < 0 or not (f and fs and api.nvim_win_is_valid(f)) then
+		return nil
+	end
+	local b = vim.fn.virtcol2col(f, st.lines[i], x + 1 + (fs.leftcol or 0))
+	return math.max(0, b - 1)
+end
+
+local function set_hover(win, i)
+	if hovered and (hovered.win ~= win or hovered.i ~= i) then
+		local st = wins[hovered.win]
+		hovered = nil
+		if st then
+			st.hover = nil
+			refresh_whl(st)
 		end
-		if key == "k" or key == up then
-			i = math.max(1, i - 1)
-		elseif key == "j" or key == down then
-			i = math.min(st.n, i + 1)
-		elseif key == "\r" or key == "\n" then
-			target = st.lines[i]
-			break
+	end
+	if win and not hovered then
+		local st = wins[win]
+		hovered = { win = win, i = i }
+		st.hover = i
+		refresh_whl(st)
+	end
+end
+
+local BUTTONS = { LeftMouse = true, RightMouse = true, MiddleMouse = true, X1Mouse = true, X2Mouse = true }
+
+--- A mouse key (keytrans form, e.g. "<C-LeftMouse>"): "" swallows it (vim.on_key).
+--- VS Code's sticky lines: a click goes to the clicked place (on the line number: the
+--- line), Shift+click to the scope's end, Ctrl+click to the definition under it. Other
+--- buttons and double clicks do nothing there (they would act on the text hidden under
+--- the line). The wheel and everything off the sticky lines go on as usual.
+local function on_mouse(t)
+	local name = t:match("(%w+)>$")
+	if not name then
+		return
+	end
+	if name == "MouseMove" then
+		local win, _, i = hit(vim.fn.getmousepos())
+		set_hover(win, i)
+		return
+	end
+	if name:find("Drag$") or name:find("Release$") then
+		if pressed then
+			if name:find("Release$") then
+				pressed = false
+			end
+			return ""
+		end
+		return
+	end
+	if not BUTTONS[name] then
+		return
+	end
+	local prefix = t:sub(2, #t - #name - 1)
+	local p = vim.fn.getmousepos()
+	local now = vim.uv.now()
+	if
+		prefix:find("[234]%-")
+		and last_click
+		and last_click.row == p.screenrow
+		and last_click.col == p.screencol
+		and now - last_click.time <= vim.o.mousetime
+	then
+		pressed = true
+		return "" -- the rest of a double click on a sticky line
+	end
+	local win, st, i = hit(p)
+	if not win then
+		pressed = false
+		return
+	end
+	pressed = true
+	last_click = { row = p.screenrow, col = p.screencol, time = now }
+	if name ~= "LeftMouse" or prefix:find("[234AMD]%-") then
+		return ""
+	end
+	local line, last = st.lines[i], st.ends[i]
+	local col = click_col(st, i, p)
+	local ctrl, shift = prefix:find("C%-") ~= nil, prefix:find("S%-") ~= nil
+	vim.schedule(function()
+		if shift and not ctrl then
+			-- VS Code: the scope's end, centred when it is out of view
+			local shown = last >= vim.fn.line("w0", win) and last <= vim.fn.line("w$", win)
+			jump(win, last)
+			if not shown and api.nvim_win_is_valid(win) then
+				api.nvim_win_call(win, function()
+					vim.cmd("normal! zz")
+				end)
+				settle(win)
+			end
 		else
-			break
+			jump(win, line, col)
+			if ctrl then
+				-- the definition of what was clicked: <C-]> (LSP through 'tagfunc')
+				local ok, err = pcall(vim.cmd, "normal! \29")
+				if not ok then
+					-- just "E426: Tag not found: x", as Neovim's own Ctrl+click says it
+					err = tostring(err)
+					vim.notify(err:match("(E%d+:.*)$") or err, vim.log.levels.ERROR)
+				end
+			end
 		end
-		if st.n == 0 then
-			break
-		end
-		i = math.min(i, st.n)
+	end)
+	return ""
+end
+
+local function on_key(key)
+	if busy then
+		return
 	end
-	st.focus = nil
-	render(win)
-	if target then
-		vim.cmd("normal! m'")
-		api.nvim_win_set_cursor(win, { target, 0 })
-		vim.cmd("normal! ^")
-		settle(win)
+	last_keys = (last_keys .. key):sub(-2)
+	if key:byte(1) ~= 0x80 then
+		return
 	end
+	local mode = api.nvim_get_mode().mode
+	if not (mode == "n" or mode:find("^[iRvVsS\22\19]")) then
+		return -- operator pending, command line, prompts: as usual
+	end
+	return on_mouse(vim.fn.keytrans(key))
 end
 
 ----------------------------------------------------------------------------------------
@@ -673,11 +956,7 @@ function M.enable()
 	end
 	enabled = true
 	edit_timer = edit_timer or vim.uv.new_timer()
-	vim.on_key(function(key)
-		if not busy then
-			last_keys = (last_keys .. key):sub(-2)
-		end
-	end, key_ns)
+	vim.on_key(on_key, key_ns)
 	hl_refresh()
 	hook_aerial()
 	install()
@@ -702,6 +981,20 @@ function M.toggle()
 	else
 		M.enable()
 	end
+end
+
+--- The sticky-line floats of `win` (for window-scoped decorations: see the
+--- `User StickyScrollFloats` event).
+---@return integer[]
+function M.floats(win)
+	local out = {}
+	local st = wins[(win == nil or win == 0) and api.nvim_get_current_win() or win]
+	for _, f in ipairs(st and st.floats or {}) do
+		if api.nvim_win_is_valid(f) then
+			out[#out + 1] = f
+		end
+	end
+	return out
 end
 
 function M.is_enabled()

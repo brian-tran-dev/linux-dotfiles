@@ -23,6 +23,7 @@
 - Extmarks are placed only for the visible lines plus one screen above and below, and updated on `WinScrolled`; a 10,000-line file with thousands of changes costs the same per scroll as a small one.
 - Old-side syntax highlighting is computed once per old file version (treesitter string parser on the old text) and kept with the cached diff; only the visible deleted lines are converted into virtual-line chunks.
 - One extmark namespace per pane; only the affected range is cleared on update.
+- Window-scoped namespaces (read-only syntax and diff colours) also cover the pane's sticky-scroll floats (`diffctl.scope`).
 
 ## Edge cases
 - Deletion at the top of the file: virtual lines above line 1. At the end: below the last line.

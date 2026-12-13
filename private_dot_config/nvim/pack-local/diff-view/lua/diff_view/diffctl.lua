@@ -11,6 +11,46 @@ local M = {}
 -- Namespace pool: namespaces are never freed by Neovim, so views reuse them.
 ----------------------------------------------------------------------------------------
 local free_ns, ns_count = {}, 0
+local scoped = {} ---@type table<integer, integer[]> namespace -> the windows it is scoped to
+
+-- The windows plus their sticky-scroll floats (pack-local/sticky-scroll): a sticky line
+-- shows the pane's line with the pane's colours (syntax painted here, diff colours).
+local function with_sticky(wins)
+	local ss = package.loaded["sticky_scroll"]
+	if not (type(ss) == "table" and ss.floats) then
+		return wins
+	end
+	local out = {}
+	for _, w in ipairs(wins) do
+		out[#out + 1] = w
+		for _, f in ipairs(ss.floats(w)) do
+			out[#out + 1] = f
+		end
+	end
+	return out
+end
+
+--- Scope namespace `ns` to `wins` (and their sticky lines, kept up to date).
+---@param ns integer
+---@param wins integer[]
+function M.scope(ns, wins)
+	scoped[ns] = wins
+	pcall(api.nvim__ns_set, ns, { wins = with_sticky(wins) })
+end
+
+api.nvim_create_autocmd("User", {
+	group = api.nvim_create_augroup("diff_view_sticky_scroll", { clear = true }),
+	pattern = "StickyScrollFloats",
+	desc = "diff-view: sticky lines of a pane share its window-scoped highlights",
+	callback = function(ev)
+		local win = ev.data and ev.data.win
+		for ns, wins in pairs(scoped) do
+			if vim.tbl_contains(wins, win) then
+				pcall(api.nvim__ns_set, ns, { wins = with_sticky(wins) })
+			end
+		end
+	end,
+})
 
 --- A namespace for one pane, scoped to `wins` so marks never show in other windows
 --- that display the same (real) buffer.
@@ -22,7 +62,7 @@ function M.ns_alloc(wins)
 		ns_count = ns_count + 1
 		ns = api.nvim_create_namespace("diff_view_pane_" .. ns_count)
 	end
-	pcall(api.nvim__ns_set, ns, { wins = wins })
+	M.scope(ns, wins)
 	return ns
 end
 
@@ -35,6 +75,7 @@ function M.ns_free(ns, bufs)
 			pcall(api.nvim_buf_clear_namespace, buf, ns, 0, -1)
 		end
 	end
+	scoped[ns] = nil
 	pcall(api.nvim__ns_set, ns, { wins = {} })
 	free_ns[#free_ns + 1] = ns
 end

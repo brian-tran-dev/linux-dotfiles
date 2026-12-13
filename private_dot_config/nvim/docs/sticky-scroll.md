@@ -4,16 +4,22 @@ pack-local/sticky-scroll (own plugin; details: [../pack-local/sticky-scroll/spec
 
 ## What it shows
 - VS Code's sticky scroll: while you scroll through a function, class, heading or block, its first line stays at the top of the window, one row per level (up to 5, and never more than a quarter of the window). A scope's line goes away when its closing line comes up to it.
-- The lines are the buffer itself, highlighted as the text (treesitter, LSP, md-render), with the window's line numbers (relative ones too) and a thin shadow line under the last one.
+- The lines are the buffer itself, highlighted as the text (treesitter, LSP, md-render), with the window's line numbers (relative ones too, or the window's own number column) and a thin shadow line under the last one.
 - Scopes come from aerial's symbols (the ones the breadcrumb shows: functions, methods, classes, markdown headings, ...), else treesitter's folds, else indentation. `:StickyScrollInfo` says which.
 - The cursor is never left under them: scrolling (wheel, CTRL-E, CTRL-D, `<C-j>`) moves it down below them, `k` / jumps scroll the view up instead, `zt` puts the line right below them.
-- File and help windows only: not floats, terminals, pickers, trees, dashboards or diff-view's diff panes.
+- File and help windows, and diff-view's diff panes (below the pane's title, with the diff colours; each side of a side-by-side diff on its own). Not floats, terminals, pickers, trees or dashboards.
 
 ## Keys and commands
 - `<leader>th` / `:StickyScrollToggle`: off everywhere, or on again.
-- `<leader>gs`: pick a sticky line (`k` / `j`, `<CR>` jumps there, `<Esc>` leaves).
+- `<leader>gh`: go to a sticky line. None shown: nothing. One: straight there. Several: a picker asks which (top to bottom, indented by depth). (In oil buffers oil's own `<leader>gh` wins.)
 - `:StickyScrollInfo`: on or off, the lines shown in this window and where its scopes come from.
+
+## Mouse (VS Code's rules)
+- Click a sticky line: the cursor goes to the clicked character; on the line numbers, to the line's first non-blank.
+- Shift+click: to the scope's end. Ctrl+click: go to definition of the clicked word.
+- Other clicks, double clicks and drags on a sticky line are ignored (the text under it is not touched).
+- Hover highlight only with `:set mousemoveevent` (off in this config).
 
 ## Config
 - `lua/plugins/sticky-scroll.lua`: `require("sticky_scroll").setup({ enabled = true, max_lines = 5 })`. Options: `models`, `exclude_filetypes`. `vim.b.sticky_scroll = false` / `vim.w.sticky_scroll = false` turns it off for a buffer / window.
-- Colours: `StickyScroll`, `StickyScrollLineNumber`, `StickyScrollShadow`, `StickyScrollFocus`.
+- Colours: `StickyScroll`, `StickyScrollLineNumber`, `StickyScrollShadow`, `StickyScrollHover`.

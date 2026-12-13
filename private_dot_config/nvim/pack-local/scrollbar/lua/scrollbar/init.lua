@@ -86,7 +86,7 @@ local function float_config(bar, info)
 	return {
 		relative = "win",
 		win = bar.win,
-		row = info.winbar or 0,
+		row = 0, -- relative="win" rows start below the winbar
 		col = info.width - 1,
 		width = 1,
 		height = info.height,

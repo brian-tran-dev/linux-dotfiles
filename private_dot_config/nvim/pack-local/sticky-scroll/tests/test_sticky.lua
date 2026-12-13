@@ -240,7 +240,7 @@ local function top_at(top)
 	ss.request(api.nvim_get_current_win())
 end
 
-test("a window: the scopes of the view stick, as one-row floats under a winbar", function()
+test("a window: the scopes of the view stick, as one-row floats", function()
 	lua_buf()
 	local win = api.nvim_get_current_win()
 	top_at(40)
@@ -266,11 +266,7 @@ test("a window: the scopes of the view stick, as one-row floats under a winbar",
 	vim.wo[win].number = false
 	vim.wo[win].signcolumn = "auto"
 	ss.request(win)
-	vim.wo[win].winbar = "bar"
-	ss.request(win)
-	eq(api.nvim_win_get_config(st.floats[1]).row, 1, "under the winbar")
-	vim.wo[win].winbar = ""
-	ss.request(win)
+
 	top_at(60)
 	eq(shown(), {}, "a function's first line at the top: nothing above it")
 	top_at(61)
@@ -444,35 +440,47 @@ test("toggle, info", function()
 	vim.cmd("bwipeout!")
 end)
 
-test("focus: k moves up, Enter jumps to that line", function()
+test("<leader>gh (focus): none, nothing; one, jumps; several, a picker", function()
 	lua_buf()
 	local win = api.nvim_get_current_win()
+	local real = vim.ui.select
+	local asked
+	local answer
+	vim.ui.select = function(items, opts, cb)
+		asked = { items = items, opts = opts }
+		cb(answer and items[answer] or nil)
+	end
+	-- none
+	vim.fn.winrestview({ topline = 1, lnum = 5 })
+	ss.request(win)
+	eq(#shown(), 0, "no sticky lines")
+	ss.focus()
+	eq({ asked, api.nvim_win_get_cursor(win)[1] }, { nil, 5 }, "nothing asked, cursor stays")
+	-- one: straight there
+	vim.fn.winrestview({ topline = 35, lnum = 40 }) -- between the table and the if
+	ss.request(win)
+	eq(shown(), { 3 }, "one sticky line")
+	ss.focus()
+	eq(asked, nil, "no picker")
+	eq(api.nvim_win_get_cursor(win), { 3, 0 }, "jumped to it")
+	eq(vim.fn.winline() - 1, #shown(), "right below the sticky lines")
+	-- several: the picker, in the header's order
 	vim.fn.winrestview({ topline = 40, lnum = 45 })
 	ss.request(win)
 	eq(shown(), { 3, 36 }, "two")
-	-- what the float looks like while it waits for a key
-	local seen
-	local real = vim.fn.getcharstr
-	local keys = { "k", "\r" }
-	vim.fn.getcharstr = function()
-		local st = ss._wins[win]
-		seen = seen or { st.focus, vim.wo[st.floats[st.focus]].winhighlight }
-		return table.remove(keys, 1)
-	end
+	answer = 2
 	ss.focus()
-	vim.fn.getcharstr = real
-	eq(seen[1], 2, "starts on the last line")
-	assert(seen[2]:find("NormalFloat:StickyScrollFocusBottom", 1, true), seen[2])
-	eq(api.nvim_win_get_cursor(win)[1], 3, "jumped to the function line")
-	eq(ss._wins[win].focus, nil, "focus ends")
+	eq(asked.opts.prompt, "Sticky header", "prompt")
+	eq(vim.tbl_map(asked.opts.format_item, asked.items), { " 3  function M.f1()", "36    if t then" }, "items")
+	eq(api.nvim_win_get_cursor(win), { 36, 2 }, "picked the second: its first non-blank")
+	eq(vim.fn.getjumplist()[1][#vim.fn.getjumplist()[1]].lnum, 45, "where it was is in the jumplist")
+	-- cancelled
 	vim.fn.winrestview({ topline = 40, lnum = 45 })
 	ss.request(win)
-	vim.fn.getcharstr = function()
-		return "\27"
-	end
+	answer = nil
 	ss.focus()
-	vim.fn.getcharstr = real
-	eq(api.nvim_win_get_cursor(win)[1], 45, "Esc: stays")
+	eq(api.nvim_win_get_cursor(win)[1], 45, "cancelled: stays")
+	vim.ui.select = real
 	vim.cmd("bwipeout!")
 end)
 
@@ -503,6 +511,10 @@ test("aerial's symbols: the hook redraws; outline before folds", function()
 	vim.wait(20)
 	eq(ss._wins[api.nvim_get_current_win()].model, "outline", "outline first")
 	eq(shown(), { 3, 36 }, "from the outline")
+	vim.w.sticky_scroll_models = { "folds" }
+	top_at(40)
+	eq(ss._wins[api.nvim_get_current_win()].model, "folds", "a window's own order")
+	vim.w.sticky_scroll_models = nil
 	fake_items = nil
 	vim.cmd("bwipeout!")
 end)
@@ -542,6 +554,247 @@ test("screen: text and line numbers as the window shows them, the shadow under t
 		s:lua("require('sticky_scroll').request(vim.api.nvim_get_current_win())")
 		eq(s:line(0):sub(1, 18), " 43 function M.f1(", "relative to the cursor line (46)")
 		eq(s:line(1):sub(1, 15), " 10   if t then", "second")
+	end)
+	s:close()
+	assert(ok, err)
+end)
+
+test("the last line's colours follow highlight changes made without a ColorScheme event", function()
+	local buf = lua_buf()
+	api.nvim_set_hl(0, "LineNr", { fg = "#605d68" })
+	top_at(40)
+	local b = api.nvim_get_hl(0, { name = "StickyScrollLineNumberBottom" })
+	eq({ b.fg, b.underline }, { 0x605d68, true }, "LineNr's colour, underlined")
+	-- as the config's init.lua does after the plugins load: LineNr without a colour
+	api.nvim_set_hl(0, "LineNr", { bg = "none" })
+	top_at(41)
+	b = api.nvim_get_hl(0, { name = "StickyScrollLineNumberBottom" })
+	eq({ b.fg, b.underline }, { nil, true }, "no colour now either, still underlined")
+	vim.cmd("bwipeout! " .. buf)
+end)
+
+test("floats: listed per window, User StickyScrollFloats when they change", function()
+	local buf = lua_buf()
+	local win = api.nvim_get_current_win()
+	local events = {}
+	local au = api.nvim_create_autocmd("User", {
+		pattern = "StickyScrollFloats",
+		callback = function(ev)
+			events[#events + 1] = ev.data.win
+		end,
+	})
+	top_at(40)
+	eq(#ss.floats(win), 2, "two floats")
+	eq(events, { win }, "one event for the window")
+	top_at(41)
+	eq(#events, 1, "same floats: no event")
+	top_at(1)
+	eq(ss.floats(win), {}, "none at the top")
+	eq(#events, 2, "event when they closed")
+	api.nvim_del_autocmd(au)
+	vim.cmd("bwipeout! " .. buf)
+end)
+
+-- the child's state once its input and scheduled callbacks have run
+local function poll(s, code, pred)
+	local v
+	for _ = 1, 100 do
+		v = s:lua(code)
+		if pred(v) then
+			return v
+		end
+		vim.wait(20)
+	end
+	return v
+end
+
+test("mouse: click, line number, Shift / Ctrl+click, other buttons, drag, double click, hover", function()
+	local S = dofile(here .. "/lib/screen.lua")
+	local s = S.new(60, 20, { "--cmd", "set rtp+=" .. root })
+	local ok, err = pcall(function()
+		s:lua(
+			[[
+			vim.o.termguicolors = true
+			require("sticky_scroll").setup({})
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+			vim.bo.filetype = "lua"
+			vim.treesitter.start(0, "lua")
+			vim.wo.number = true
+			_G.at = function(top, cur)
+				vim.cmd("stopinsert")
+				vim.fn.winrestview({ topline = top, lnum = cur, col = 0, curswant = 0 })
+				require("sticky_scroll").request(vim.api.nvim_get_current_win())
+				return vim.api.nvim_get_current_win()
+			end
+			_G.state = function()
+				local w = vim.api.nvim_get_current_win()
+				return { cur = vim.api.nvim_win_get_cursor(w), top = vim.fn.line("w0"), mode = vim.api.nvim_get_mode().mode,
+					row = vim.fn.winline() - 1, n = #require("sticky_scroll").floats(w) }
+			end
+		]],
+			lua_lines()
+		)
+		local function click(row, col, mods, button)
+			s:request("nvim_input_mouse", button or "left", "press", mods or "", 0, row, col)
+			s:request("nvim_input_mouse", button or "left", "release", mods or "", 0, row, col)
+		end
+		local function moved(before)
+			return function(v)
+				return v.cur[1] ~= before
+			end
+		end
+		s:lua("return at(40, 46)")
+		eq(s:line(0):sub(1, 19), "  3 function M.f1()", "sticky line on row 0")
+		-- a click on "M" of line 3: the cursor goes there, out from under the sticky lines
+		click(0, 13)
+		local st = poll(s, "return state()", moved(46))
+		eq(st.cur, { 3, 9 }, "the clicked character")
+		eq(st.row, st.n, "right below the sticky lines (VS Code: the least scroll)")
+		eq(st.mode, "n", "normal mode")
+		eq(
+			s:lua("return vim.fn.getjumplist()[1][#vim.fn.getjumplist()[1]].lnum"),
+			46,
+			"where it was is in the jumplist"
+		)
+		-- the line number: the line's first non-blank
+		s:lua("return at(40, 46)")
+		click(1, 1)
+		st = poll(s, "return state()", moved(46))
+		eq(st.cur, { 36, 2 }, "line 36, first non-blank")
+		-- Shift+click: the scope's end (VS Code: its last line before the closing one)
+		s:lua("return at(40, 46)")
+		-- (each step clicks its own column: Neovim counts clicks on one spot within
+		-- 'mousetime' as double / triple clicks)
+		click(0, 12, "S")
+		st = poll(s, "return state()", moved(46))
+		eq(st.cur, { 57, 2 }, "function f1's last inner line")
+		-- Ctrl+click: the definition of what is clicked (<C-]> through 'tagfunc')
+		s:lua([[
+			_G.asked = nil
+			_G.TF = function(pattern) _G.asked = pattern return {} end
+			vim.bo.tagfunc = "v:lua.TF"
+			return at(40, 46)
+		]])
+		click(0, 15, "C")
+		st = poll(s, "return state()", moved(46))
+		eq(st.cur, { 3, 11 }, "on f1")
+		eq(s:lua("return _G.asked"), "f1", "asked for the word clicked")
+		-- right button: nothing (it would act on the hidden text)
+		s:lua("return at(40, 46)")
+		click(0, 16, "", "right")
+		vim.wait(100)
+		eq(s:lua("return state()").cur, { 46, 0 }, "right click: cursor stays")
+		eq(s:lua("return vim.fn.pumvisible()"), 0, "no popup menu")
+		-- a drag from a sticky line: the click only, no Visual selection
+		s:lua("return at(40, 46)")
+		s:request("nvim_input_mouse", "left", "press", "", 0, 0, 17)
+		s:request("nvim_input_mouse", "left", "drag", "", 0, 10, 20)
+		s:request("nvim_input_mouse", "left", "release", "", 0, 10, 20)
+		st = poll(s, "return state()", moved(46))
+		eq({ st.cur[1], st.mode }, { 3, "n" }, "jumped, no Visual mode")
+		-- a double click: one jump, no word selected
+		s:lua("return at(40, 46)")
+		click(0, 18)
+		click(0, 18)
+		vim.wait(100)
+		st = poll(s, "return state()", moved(46))
+		eq({ st.cur[1], st.mode }, { 3, "n" }, "double click: jumped, normal mode")
+		-- insert mode: the cursor goes there, still inserting
+		s:lua("at(40, 46) vim.cmd('startinsert')")
+		vim.wait(50)
+		click(0, 14)
+		st = poll(s, "return state()", moved(46))
+		eq({ st.cur, st.mode }, { { 3, 10 }, "i" }, "insert mode kept")
+		s:lua("vim.cmd('stopinsert')")
+		-- off the sticky lines: as usual
+		s:lua("return at(40, 46)")
+		click(10, 10)
+		st = poll(s, "return state()", moved(46))
+		eq(st.cur[1], 50, "a click on the text below (row 10)")
+		-- hover ('mousemoveevent' on): the line under the mouse is highlighted
+		s:lua("vim.o.mousemoveevent = true return at(40, 46)")
+		s:request("nvim_input_mouse", "move", "", "", 0, 1, 20)
+		local whl = poll(s, "return vim.wo[require('sticky_scroll').floats(0)[2]].winhighlight", function(v)
+			return v:find("StickyScrollHover", 1, true) ~= nil
+		end)
+		assert(whl:find("NormalFloat:StickyScrollHoverBottom", 1, true), whl)
+		s:request("nvim_input_mouse", "move", "", "", 0, 10, 20)
+		whl = poll(s, "return vim.wo[require('sticky_scroll').floats(0)[2]].winhighlight", function(v)
+			return v:find("StickyScrollHover", 1, true) == nil
+		end)
+		assert(not whl:find("Hover", 1, true), "hover cleared: " .. whl)
+		local msgs = s:lua("return vim.fn.execute('messages')")
+		assert(msgs:find("\nE426: Tag not found: f1$"), "Ctrl+click's message, short: " .. msgs)
+	end)
+	s:close()
+	assert(ok, err)
+end)
+
+test("screen: under a winbar, on the first text rows; a click there hits them", function()
+	local S = dofile(here .. "/lib/screen.lua")
+	local s = S.new(60, 20, { "--cmd", "set rtp+=" .. root })
+	local ok, err = pcall(function()
+		s:lua(
+			[[
+			require("sticky_scroll").setup({})
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+			vim.bo.filetype = "lua"
+			vim.treesitter.start(0, "lua")
+			vim.wo.number = true
+			vim.wo.winbar = "BAR"
+			vim.fn.winrestview({ topline = 40, lnum = 46 })
+			require("sticky_scroll").request(vim.api.nvim_get_current_win())
+		]],
+			lua_lines()
+		)
+		eq(s:line(0):sub(1, 3), "BAR", "winbar row")
+		eq(s:line(1, true):sub(1, 19), "  3 function M.f1()", "first sticky line right under it")
+		eq(s:line(2, true):sub(1, 15), " 36   if t then", "second")
+		eq(s:line(3, true):sub(1, 4), " 42 ", "then the text (40, 41 under them)")
+		s:request("nvim_input_mouse", "left", "press", "", 0, 2, 9)
+		s:request("nvim_input_mouse", "left", "release", "", 0, 2, 9)
+		local cur
+		for _ = 1, 100 do
+			cur = s:lua("return vim.api.nvim_win_get_cursor(0)")
+			if cur[1] ~= 46 then
+				break
+			end
+			vim.wait(20)
+		end
+		eq(cur, { 36, 5 }, "the click on row 2 went to line 36 ('t' of 'if t')")
+	end)
+	s:close()
+	assert(ok, err)
+end)
+
+test("a window's own 'statuscolumn': the sticky line shows what it shows for that line", function()
+	local S = dofile(here .. "/lib/screen.lua")
+	local s = S.new(60, 20, { "--cmd", "set rtp+=" .. root })
+	local ok, err = pcall(function()
+		s:lua(
+			[[
+			vim.o.termguicolors = true
+			vim.api.nvim_set_hl(0, "Normal", { fg = "#dddddd", bg = "#202020" })
+			vim.api.nvim_set_hl(0, "MyNr", { fg = "#ff0000" })
+			require("sticky_scroll").setup({})
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+			vim.bo.filetype = "lua"
+			vim.treesitter.start(0, "lua")
+			vim.wo.number = true
+			_G.STC = function() return "%#MyNr#" .. (vim.v.lnum * 2) .. "%=:" end
+			vim.wo.statuscolumn = "%!v:lua.STC()"
+			vim.fn.winrestview({ topline = 40, lnum = 46 })
+			require("sticky_scroll").request(vim.api.nvim_get_current_win())
+		]],
+			lua_lines()
+		)
+		local textoff = s:lua("return vim.fn.getwininfo(vim.api.nvim_get_current_win())[1].textoff")
+		local l0 = s:line(0)
+		eq(l0:sub(1, 2), "6 ", "line 3's own column text (3 * 2)")
+		eq(l0:sub(textoff, textoff), ":", "right-aligned part at the gutter's end")
+		eq(l0:sub(textoff + 1, textoff + 8), "function", "text after it")
+		eq(s:cell(0, 0, true).fg, 0xff0000, "its highlight")
+		eq(s:line(1, true):sub(1, 3), "72 ", "line 36")
 	end)
 	s:close()
 	assert(ok, err)

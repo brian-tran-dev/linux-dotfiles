@@ -203,11 +203,39 @@ test("a long file gets a bar over its last column, below a winbar", function()
 	vim.wo[win].winbar = "bar"
 	sb.request(win)
 	bar_of(win)
-	eq(api.nvim_win_get_config(bar.fwin).row, 1, "under the winbar")
+	-- relative="win" rows count from below the winbar (the screen check below)
+	eq(api.nvim_win_get_config(bar.fwin).row, 0, "first text row, under the winbar")
+	eq(api.nvim_win_get_config(bar.fwin).height, vim.fn.getwininfo(win)[1].height, "text rows only")
 	vim.wo[win].winbar = ""
 	sb.request(win)
 	bar_of(win)
 	eq(api.nvim_win_get_config(bar.fwin).row, 0, "no winbar")
+end)
+
+test("screen: under a winbar the bar starts on the first text row and leaves the status line alone", function()
+	local S = dofile(here .. "/lib/screen.lua")
+	local s = S.new(30, 10, { "--cmd", "set rtp+=" .. vim.fn.fnamemodify(root, ":h") .. "/core," .. root })
+	local ok, err = pcall(function()
+		s:lua([[
+			vim.o.termguicolors = true
+			local lines = {}
+			for i = 1, 200 do
+				lines[i] = "line " .. i
+			end
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+			vim.bo.modified = false
+			vim.wo.winbar = "BAR"
+			require("scrollbar").setup({ renderer = "cells" })
+			require("scrollbar").request(vim.api.nvim_get_current_win())
+		]])
+		eq(s:line(0):sub(-1), " ", "winbar row: no bar")
+		eq(s:cell(1, 29).text ~= " ", true, "first text row: the bar")
+		eq(s:cell(7, 29, true).text ~= " ", true, "last text row: the bar")
+		eq(s:cell(8, 29, true).text, s:lua("return vim.fn.screenstring(9, 30)"), "status line: its own text")
+		eq(s:line(8, true):find("▏", 1, true), nil, "no bar cell on the status line")
+	end)
+	s:close()
+	assert(ok, err)
 end)
 
 local function slider_rows(bar)

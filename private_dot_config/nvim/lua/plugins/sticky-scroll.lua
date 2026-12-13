@@ -10,6 +10,7 @@ require("sticky_scroll").setup({
 })
 
 vim.keymap.set("n", "<leader>th", "<cmd>StickyScrollToggle<cr>", { desc = "Toggle sticky header" })
-vim.keymap.set("n", "<leader>gs", function()
+-- (oil's buffer-local <leader>gh, split open, still wins in oil buffers)
+vim.keymap.set("n", "<leader>gh", function()
 	require("sticky_scroll").focus()
 end, { desc = "Go to a sticky header line" })

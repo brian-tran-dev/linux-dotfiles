@@ -1064,7 +1064,7 @@ function V:_overlay_open(blk, at_end)
 	})
 	ov.win = fwin
 	ov.entering = false
-	pcall(api.nvim__ns_set, fns, { wins = { win, fwin } })
+	diffctl.scope(fns, { win, fwin })
 	overlays[fwin] = { textoff = geo.textoff, first = blk.first }
 	local wo = vim.wo[fwin]
 	wo.wrap = geo.wrap
@@ -1197,7 +1197,7 @@ function V:_overlay_close()
 		pcall(api.nvim_buf_delete, ov.buf, { force = true })
 	end
 	if not self.closed then
-		pcall(api.nvim__ns_set, self.ns, { wins = { self.win } })
+		diffctl.scope(self.ns, { self.win })
 	end
 end
 

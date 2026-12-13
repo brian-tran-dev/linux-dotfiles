@@ -507,4 +507,41 @@ H.test("merge_edit keeps a valid dirty range", function()
 	H.check("300 random edit sequences splice correctly", ok)
 end)
 
+H.test("sticky-scroll floats share the pane's window-scoped namespaces", function()
+	local diffctl = require("diff_view.diffctl")
+	local win = api.nvim_get_current_win()
+	local buf = api.nvim_create_buf(false, true)
+	local fake = {}
+	local saved = package.loaded["sticky_scroll"]
+	package.loaded["sticky_scroll"] = {
+		floats = function(w)
+			return fake[w] or {}
+		end,
+	}
+	local function scope(ns)
+		local ok, r = pcall(api.nvim__ns_get, ns)
+		return ok and r.wins or {}
+	end
+	local ns = diffctl.ns_alloc({ win })
+	H.check("scoped to the pane", vim.deep_equal(scope(ns), { win }), scope(ns))
+	local f = api.nvim_open_win(buf, false, { relative = "win", win = win, row = 0, col = 0, width = 10, height = 1 })
+	fake[win] = { f }
+	api.nvim_exec_autocmds("User", { pattern = "StickyScrollFloats", data = { win = win } })
+	H.check("its sticky float added", vim.deep_equal(scope(ns), { win, f }), scope(ns))
+	diffctl.scope(ns, { win })
+	H.check("kept when the view re-scopes", vim.deep_equal(scope(ns), { win, f }), scope(ns))
+	fake[win] = {}
+	api.nvim_win_close(f, true)
+	api.nvim_exec_autocmds("User", { pattern = "StickyScrollFloats", data = { win = win } })
+	H.check("gone with the float", vim.deep_equal(scope(ns), { win }), scope(ns))
+	local other = diffctl.ns_alloc({ win })
+	diffctl.ns_free(other)
+	fake[win] = { win }
+	api.nvim_exec_autocmds("User", { pattern = "StickyScrollFloats", data = { win = win } })
+	H.check("a freed namespace is left alone", #scope(other) == 0, scope(other))
+	diffctl.ns_free(ns)
+	package.loaded["sticky_scroll"] = saved
+	api.nvim_buf_delete(buf, { force = true })
+end)
+
 H.finish("single")

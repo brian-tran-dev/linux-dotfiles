@@ -20,12 +20,27 @@
 
 ## Which windows
 - Normal (not floating) windows with a file or help buffer (`buftype` "" or "help").
-- Not: floats, terminals, `nofile` buffers (pickers, trees, diff-view's scratch buffers), the dashboards in `exclude_filetypes`, diff-view's diff panes (they set `w:sticky_scroll = false`: the panes' bands and synced scrolling line up their top rows).
+- Not: floats, terminals, `nofile` buffers (pickers, trees, scratch buffers), the dashboards in `exclude_filetypes`.
+- diff-view's diff panes do get them (`w:sticky_scroll = true`, though their buffers are scratch buffers): below the pane's title, each pane on its own (the two sides of a side-by-side diff can show different lines, as their scopes differ). The floats take the pane's diff and syntax colours (diff-view scopes its window namespaces to them too).
 - `vim.w[win].sticky_scroll = false` or `vim.b[buf].sticky_scroll = false` turns it off for one window or buffer; `vim.w[win].sticky_scroll = true` turns it on for a normal window that would not get it.
+- `vim.w[win].sticky_scroll_models` sets the model order for one window (diff-view: `{ "folds", "indent" }`, so both sides of a diff use the same kind of scopes; aerial has no symbols for the old side's scratch buffer).
 - Windows of other tabs are drawn when their tab is entered.
 
 ## Jump to a sticky line
-- `<leader>gs` (`require("sticky_scroll").focus()`, VS Code's Focus Sticky Scroll, keyboard only): the last sticky line is highlighted (`StickyScrollFocus`); `k` / `j` (or the arrows) move, `<CR>` jumps there (a jumplist entry, the cursor on the first non-blank), anything else leaves.
+- `<leader>gh` (`require("sticky_scroll").focus()`): no sticky lines, nothing happens; one, the cursor goes there at once; several, a picker (`vim.ui.select`, snacks in this config) asks which, listing them top to bottom with their line numbers, indented by depth. Cancelling leaves the cursor where it was.
+- Deviation: VS Code's Focus Sticky Scroll highlights the lines themselves and moves with the arrows; a picker was asked for instead.
+- A jump leaves a jumplist entry and puts the cursor on the line's first non-blank. A line above the view comes in right below the sticky lines (VS Code reveals it with the least scroll; Neovim alone would centre a far one).
+
+## Mouse
+- VS Code's rules (stickyScrollController), for clicks on a sticky line:
+  - Left click on the text: the cursor goes to the clicked character of that line.
+  - Left click on the line numbers: the line's first non-blank (VS Code: column 1).
+  - Shift+click: the scope's last line before its end (VS Code's `_endLineNumbers`), centred if it was out of view.
+  - Ctrl+click: to the clicked character, then go to definition (`CTRL-]`, the window's `tagfunc`: LSP here); an error is shown as one line.
+- Other buttons, double clicks, drags and releases that start on a sticky line are swallowed (VS Code: the sticky widget eats them), so the text under it is not touched.
+- Works in normal, insert, replace, visual and select mode (visual is left first); not in the command line or terminal mode.
+- Hover (VS Code's editorStickyScrollHover): the line under the mouse gets `StickyScrollHover`. Only when 'mousemoveevent' is on (it is off by default and in this config: Neovim then gets no mouse moves).
+- How: `vim.on_key` sees the mouse key, `getmousepos()` says where (the floats are not focusable and do not take the mouse, so it reports the window under them); a key on a sticky line is discarded (on_key returns ""). Mouse keys elsewhere pass through untouched.
 
 ## Commands, keys, options
 - `:StickyScrollToggle` / `<leader>th`: off everywhere, or on again.
@@ -33,7 +48,7 @@
 - `require("sticky_scroll").setup({ enabled = true, max_lines = 5, models = { "outline", "folds", "indent" }, exclude_filetypes = { "alpha", "dashboard", "snacks_dashboard", "ministarter", "starter" } })`.
 
 ## Not copied from VS Code
-- The mouse (hover highlight, clicking a line, Ctrl+hover definitions).
+- Ctrl+hover underlining of definitions (only the Ctrl+click jump).
 - The partial push of the last line by pixels (whole rows here).
-- Sticky lines in diff views.
 - The `scrollWithEditor` option (sticky lines always follow horizontal scrolling).
+- The keyboard focus mode (a picker instead, see "Jump to a sticky line").

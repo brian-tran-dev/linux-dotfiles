@@ -54,22 +54,23 @@ end
 ---@param top_of fun(line: integer): integer screen row of the line's first row (< 0 above the view)
 ---@param bottom_of fun(line: integer): integer screen row just below the line's last row
 ---@param max integer
----@return integer[] lines
+---@return integer[] lines, integer[] ends each scope's last line before its end
 function M.pick(cands, top_of, bottom_of, max)
-	local lines = {}
+	local lines, ends = {}, {}
 	if max < 1 then
-		return lines
+		return lines, ends
 	end
 	for _, c in ipairs(cands) do
 		local d = c.d
 		if d == #lines and d > top_of(c.s) and d < bottom_of(c.e) then
 			lines[#lines + 1] = c.s
+			ends[#ends + 1] = c.e
 			if #lines == max then
 				break
 			end
 		end
 	end
-	return lines
+	return lines, ends
 end
 
 return M
