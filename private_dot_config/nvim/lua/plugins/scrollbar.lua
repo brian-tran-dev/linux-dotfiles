@@ -5,7 +5,8 @@
 require("config.pack").add_local("scrollbar")
 
 require("scrollbar").setup({
-	enabled = true,
+	-- off in Neovide (user's choice, 2026-12-13); <leader>ts still turns it on there
+	enabled = not vim.g.neovide,
 	renderer = "auto",
 })
 
