@@ -31,3 +31,7 @@ fi
 
 # Added by Antigravity CLI installer
 export PATH="/home/tpakhoa/.local/bin:$PATH"
+
+# kitty (GLFW) only talks to IBus on X11 when this is set; without it Bamboo
+# cannot type Vietnamese in kitty or anything running inside it.
+export GLFW_IM_MODULE=ibus

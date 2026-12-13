@@ -4,7 +4,7 @@ Guide for working in this Neovim (0.12.6) config.
 
 ## Where things are
 - `init.lua` — options, general keymaps, then loads `lua/config/ui.lua`, plugins, diagnostics, folds.
-- `lua/config/` — core configuration: `pack.lua` (vim.pack helpers), `ui.lua` (ui2 + LSP progress), `fold.lua`, `diagnostic.lua`, `kitty_scrollback.lua`, `mason_tools.lua` (everything Mason installs).
+- `lua/config/` — core configuration: `pack.lua` (vim.pack helpers), `ui.lua` (ui2 + LSP progress), `fold.lua`, `diagnostic.lua`, `kitty_scrollback.lua`, `ibus.lua` (IBus English outside insert mode), `mason_tools.lua` (everything Mason installs).
 - `lua/plugins/<name>.lua` — one plain-Lua loader per plugin group: `require("config.pack").add({...})` or `add_local("<name>")`, then `setup()`, then keymaps. Loaded alphabetically.
 - `pack-local/<name>/` — plugins written for this config. Index: [pack-local/index.md](pack-local/index.md).
 - `ftplugin/` — per-filetype settings (pencil, TeX compile).

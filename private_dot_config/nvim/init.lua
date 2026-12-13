@@ -28,6 +28,7 @@ pack.load_all()
 
 require("config.diagnostic")
 require("config.fold")
+require("config.ibus").setup() -- IBus on English outside insert mode
 
 opt.clipboard = "unnamedplus"
 opt.number = true

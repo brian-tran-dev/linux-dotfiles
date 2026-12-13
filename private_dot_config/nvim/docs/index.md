@@ -22,4 +22,4 @@ What is configured in this Neovim setup and how it behaves.
 - [markdown-and-writing.md](markdown-and-writing.md) — md-render, markdown formatting, pencil writer mode.
 - [data-files.md](data-files.md) — CSV view and dadbod database UI.
 - [kitty-scrollback.md](kitty-scrollback.md) — Kitty scrollback pager integration and its test.
-- [environment.md](environment.md) — clipboard bridge, Python provider, Neovide, editor options.
+- [environment.md](environment.md) — clipboard bridge, Python provider, Neovide, IBus English outside insert mode, editor options.
