@@ -12,6 +12,7 @@ pack-local/scrollbar (own plugin; details: [../pack-local/scrollbar/specs/index.
 ## How it looks
 - In Kitty / Ghostty / herdr (and tmux with passthrough): a Kitty graphics image, painted as VS Code paints it (the cell is its 14-pixel scrollbar).
 - Elsewhere (Neovide, terminals without Kitty graphics): block characters with the colours mixed the same way — `▏` border, the slider to half a row, `▍` / `┃` / `▋` marks by lane, `━` cursor.
+- In Neovide the bar on the screen's right edge moves its slider by whole rows: Neovide stretches each row's last colour into the leftover strip at the window edge, so a half row there made the slider look like two bars.
 - The bar covers the window's last text column (the `»` marker there is hidden).
 - Colours: the theme's hues (`Diagnostic*`, `GitSigns*`, `Search`, the cursor) at VS Code's opacity; the slider and border are VS Code's own grays. Override with the `Scrollbar*` highlight groups (`ScrollbarThumb`, `ScrollbarBorder`, `ScrollbarError`, …).
 - Not copied from VS Code: the minimap, the horizontal scrollbar, the shadow under the top edge, the slider's fade-out.

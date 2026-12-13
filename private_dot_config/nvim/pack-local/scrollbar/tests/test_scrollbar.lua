@@ -245,6 +245,37 @@ test("slider follows the view, reaching the bottom only past the end", function(
 	eq(s[#s], rows, "last line at the top: at the bottom")
 end)
 
+test("Neovide: a bar on the screen's right edge moves its slider by whole rows", function()
+	file_buf(500)
+	local function half_rows(w)
+		local n = 0
+		for top = 1, 480, 7 do
+			api.nvim_win_call(w, function()
+				vim.fn.winrestview({ topline = top })
+			end)
+			sb.request(w)
+			for _, l in ipairs(bar_lines(bar_of(w))) do
+				if l == "▀" or l == "▄" then
+					n = n + 1
+				end
+			end
+		end
+		return n
+	end
+	local win = api.nvim_get_current_win()
+	assert(half_rows(win) > 0, "half rows outside Neovide")
+	vim.g.neovide = true
+	local ok, err = pcall(function()
+		eq(half_rows(win), 0, "Neovide, right edge: whole rows")
+		vim.cmd("vsplit") -- the new window, current, is on the left
+		local left = api.nvim_get_current_win()
+		assert(left ~= win and half_rows(left) > 0, "Neovide, inside the screen: half rows")
+	end)
+	vim.g.neovide = nil
+	vim.cmd("only")
+	assert(ok, err)
+end)
+
 test("a one-line file: the ruler, no slider; a slider once it grows", function()
 	local buf = file_buf(1)
 	local win = api.nvim_get_current_win()

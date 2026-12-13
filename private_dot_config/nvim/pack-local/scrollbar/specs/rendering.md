@@ -27,6 +27,7 @@ VS Code's vertical scrollbar, read from its source (`decorationsOverviewRuler.ts
 - Anywhere else (no image support, Neovide, `renderer = "cells"`), or if sending an image fails.
 - The same picture in whole cells, colours mixed in Lua as VS Code paints them (a terminal cell has no transparency): marks over the background, the slider over both.
 - A plain row is `▏` (the border line) on the background; a slider row `▏` on the slider's colour; where the slider ends mid-row, `▀` / `▄`. The slider uses the same maths in half rows, at least a row.
+- Neovide paints the strip between the last column and its window's right edge (less than a cell) with each row's last background colour. A half row would end there half a row off, and the slider would show as two bars side by side. So in Neovide a bar on the screen's right edge moves its slider by whole rows (the same maths in rows, at least one); bars inside the screen keep half rows.
 - A mark row shows the mark VS Code paints last there, in its lane: `▍` git changes (left), `┃` search matches (centre), `▋` reversed for diagnostics (the right part in the mark's colour). The cursor is `━` on a row without a mark.
 - Nothing is rewritten when no row changed; highlights only for the rows that did. A private group per colour pair (`ScrollbarCell…`), made again after a colour scheme change.
 

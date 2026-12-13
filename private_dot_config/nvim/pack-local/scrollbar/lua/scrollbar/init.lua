@@ -264,8 +264,19 @@ end
 
 local function draw_cells(bar, frame)
 	local rows = frame.rows
-	-- the slider to half a row: VS Code's maths with half rows for pixels, at least a row
-	local st, size = geometry.slider(rows * 2, frame.scroll * 2, frame.above * 2, 2)
+	-- the slider to half a row: VS Code's maths with half rows for pixels, at least a row.
+	-- Neovide paints the strip between the last column and its window's right edge
+	-- with each row's last background; a half row (`▀` / `▄`) ends there half a row
+	-- off, so the slider showed as two bars. On that edge it moves by whole rows.
+	local st, size
+	if frame.whole_rows then
+		st, size = geometry.slider(rows, frame.scroll, frame.above, 1)
+		if st then
+			st, size = st * 2, size * 2
+		end
+	else
+		st, size = geometry.slider(rows * 2, frame.scroll * 2, frame.above * 2, 2)
+	end
 	local slider = st and { st, st + size } or nil
 	local f = rows / frame.scroll
 	local cm = bar.cell_marks
@@ -457,6 +468,8 @@ local function render(win, force)
 		marks = list,
 		marks_key = marks_key,
 		cursor = cursor,
+		-- Neovide fills the sub-cell strip on the screen's right edge (draw_cells)
+		whole_rows = vim.g.neovide and info.wincol + info.width - 1 >= vim.o.columns or false,
 	}
 	show(bar, info)
 	if not bar.fwin then
