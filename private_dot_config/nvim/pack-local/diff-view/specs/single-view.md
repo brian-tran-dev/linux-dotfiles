@@ -16,7 +16,8 @@
 
 ## Navigation
 - `<leader>j` / `<leader>k` jump to the next / previous change (start of an added/changed block, or the line where lines were deleted); at either end the cursor stays and "No more changes" is shown.
-- Long deleted lines: with `wrap` on, a long deleted line is split over several virtual rows; with `wrap` off, deleted lines follow horizontal scrolling with the text.
+- Long deleted lines: with `wrap` on, a long deleted line is split over several virtual rows (at the window width, not at word boundaries; the overlay wraps the same way); with `wrap` off, deleted lines follow horizontal scrolling with the text.
+- Files whose filetype is in `wrap_filetypes` (default `markdown`; read-only views use the sides' filetype) soft-wrap the pane while shown (`wrap`, `linebreak`, `breakindent`, `nolist`), set before the first draw and given back when the view closes. Other files keep the window's own `wrap`.
 
 ## Rendering
 - Extmarks are placed only for the visible lines plus one screen above and below, and updated on `WinScrolled`; a 10,000-line file with thousands of changes costs the same per scroll as a small one.

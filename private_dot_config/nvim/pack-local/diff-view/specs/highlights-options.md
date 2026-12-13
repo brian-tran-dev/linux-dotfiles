@@ -11,6 +11,7 @@
 - `max_cost` (`4096`) — diff cost cap per range (see [diff-engine.md](diff-engine.md)).
 - `flatten_dirs` (`true`) — show single-child folder chains on one row.
 - `icons` (`true`) — file and folder icons from mini.icons.
+- `wrap_filetypes` (`{ "markdown" }`) — files of these filetypes soft-wrap in both views (`wrap`, `linebreak`, `breakindent`, `nolist`); synced scrolling and connector bands follow the wrapped rows. Other files: `nowrap` in the multi view, the window's own `wrap` in the single view.
 - `title_max_lines` (`3`) — rows a panel title may wrap onto in the title strip; longer titles lose their middle (see [layout.md](layout.md)).
 - `commit_list_max` (`5000`) — commits listed by `:dsingle` without an argument.
 - `search_max_mb` (`100`) — text `<leader>fg` reads in all (both sides of every file); files after that are skipped (see [search.md](search.md)).

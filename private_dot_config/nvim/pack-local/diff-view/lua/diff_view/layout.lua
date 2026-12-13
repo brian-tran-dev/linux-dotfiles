@@ -110,6 +110,9 @@ end
 ---@param shape? string
 function L:pane_options(win, shape)
 	vim.w[win].scrollbar = true -- show the scrollbar (pack-local/scrollbar) on diff panes
+	-- no sticky scroll lines (pack-local/sticky-scroll): they would cover the top rows
+	-- the connector bands and synced scrolling line up
+	vim.w[win].sticky_scroll = false
 	set_wo(win, {
 		number = true,
 		signcolumn = "auto",
@@ -117,7 +120,8 @@ function L:pane_options(win, shape)
 		foldenable = false,
 		cursorline = false,
 	})
-	if (shape or self.shape) ~= "single" then
+	-- soft-wrapped panes (option wrap_filetypes, util.set_soft_wrap) keep their wrap
+	if (shape or self.shape) ~= "single" and not vim.w[win].diff_view_soft_wrap then
 		set_wo(win, { wrap = false })
 	end
 end

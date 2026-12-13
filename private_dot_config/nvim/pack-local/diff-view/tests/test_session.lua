@@ -105,6 +105,7 @@ H.test("start a commit session", function()
 	session.toggle_side()
 	H.check("count kept when the side menu reopens", side_bar():find("Files (3)", 1, true) ~= nil, side_bar())
 	H.check("main winbar", vim.wo[rt.layout:panes()[1]].winbar:find("[2]", 1, true) ~= nil)
+	H.check("no sticky scroll lines on panes", vim.w[rt.layout:panes()[1]].sticky_scroll == false)
 	H.check("<C-s> on side menu", keys.has(rt.tv.buf, "n", "<C-s>"))
 	H.check("panel keys on side menu", keys.has(rt.tv.buf, "n", "<leader>2"))
 end)
@@ -246,6 +247,8 @@ H.test("side menu reopens on the shown file", function()
 	api.nvim_win_set_cursor(win, { row, 0 })
 	api.nvim_exec_autocmds("CursorMoved", { buffer = rt.tv.buf })
 	H.check("README.md shown", wait_entry("README.md"))
+	local main = rt.layout.main[1]
+	H.check("markdown: soft wrap in the single view", vim.wo[main].wrap and vim.wo[main].linebreak, { vim.bo[api.nvim_win_get_buf(main)].filetype })
 	local view = rt.view
 	session.toggle_side()
 	-- a refresh or a count update while hidden redraws the tree buffer, which resets
@@ -261,6 +264,37 @@ H.test("side menu reopens on the shown file", function()
 	rt.tv:render(rt.tv:current())
 	session.toggle_side()
 	H.check("also after :close", api.nvim_win_get_cursor(rt.layout.side_win)[1] == row)
+end)
+
+H.test("markdown soft-wraps in the session's panes, both views; other files do not", function()
+	local _, rt = state()
+	local function show(path)
+		api.nvim_set_current_win(rt.layout.side_win)
+		api.nvim_win_set_cursor(rt.layout.side_win, { row_of(vim.fs.basename(path)), 0 })
+		api.nvim_exec_autocmds("CursorMoved", { buffer = rt.tv.buf })
+		return H.wait(3000, function()
+			return rt.view ~= nil and rt.entry ~= nil and rt.entry.path == path
+		end)
+	end
+	local function soft(w)
+		return vim.wo[w].wrap and vim.wo[w].linebreak and vim.wo[w].breakindent and not vim.wo[w].list
+	end
+	session.set_view("multiple")
+	H.check("README.md shown side by side", show("README.md") and #rt.layout:panes() == 2)
+	local ok = true
+	for _, w in ipairs(rt.layout:panes()) do
+		ok = ok and soft(w)
+	end
+	H.check("multi view: both panes soft-wrap (pane options keep it)", ok)
+	H.check("src/a.lua shown", show("src/a.lua"), { rows = rows(), entry = rt.entry and rt.entry.path })
+	ok = true
+	for _, w in ipairs(rt.layout:panes()) do
+		ok = ok and not vim.wo[w].wrap and not vim.wo[w].linebreak
+	end
+	H.check("multi view, lua: nowrap", ok)
+	session.set_view("single")
+	H.check("README.md again", show("README.md"))
+	H.check("single view: soft wrap", soft(rt.layout:panes()[1]))
 end)
 
 H.test("<leader>ff picks among the tree's files (commit sessions)", function()

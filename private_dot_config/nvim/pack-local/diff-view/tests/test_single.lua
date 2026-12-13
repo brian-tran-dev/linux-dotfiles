@@ -317,6 +317,59 @@ H.test("read-only: composite buffer, statuscolumn, yank, row map", function()
 	H.check("statuscolumn restored", vim.wo[win].statuscolumn == before_stc)
 end)
 
+H.test("markdown soft-wraps (editable and read-only); other files keep the window's wrap", function()
+	local win = api.nvim_get_current_win()
+	local wo = vim.wo[win]
+	wo.wrap, wo.linebreak, wo.breakindent, wo.list = false, false, false, true
+	local long = ("word "):rep(40) .. "end"
+	local buf = real_buf({ "# Title", "kept", "b" })
+	vim.bo[buf].filetype = "markdown"
+	-- as ftplugin/markdown.lua does: pencil's soft mode on each window showing it
+	api.nvim_create_autocmd("BufWinEnter", {
+		buffer = buf,
+		callback = function()
+			vim.opt_local.wrap, vim.opt_local.linebreak, vim.opt_local.list = true, true, false
+		end,
+	})
+	local v = single.open({
+		win = win,
+		old = { lines = { "# Title", long, "kept", "a" }, ft = "markdown", label = "a:x.md" },
+		new = { buf = buf },
+		opts = config.options,
+	})
+	H.check("editable: soft wrap", wo.wrap and wo.linebreak and wo.breakindent and not wo.list)
+	H.check("marked so the layout keeps it", vim.w[win].diff_view_soft_wrap == true)
+	local split = false
+	for _, m in ipairs(virt_marks(buf)) do
+		if m.n > 1 then
+			split = true
+		end
+	end
+	H.check("drawn wrapped: the long deleted line over several rows", split, virt_marks(buf))
+	v:close()
+	H.check("close: options back", not wo.wrap and not wo.linebreak and not wo.breakindent and wo.list)
+	H.check("close: mark cleared", vim.w[win].diff_view_soft_wrap == nil)
+	v = single.open({
+		win = win,
+		old = { lines = { "# Title", long, "a" }, ft = "markdown", label = "a:x.md" },
+		new = { lines = { "# Title", "b" }, ft = "markdown", label = "b:x.md" },
+		opts = config.options,
+	})
+	H.check("read-only (buffer without a filetype): soft wrap from the sides", wo.wrap and wo.linebreak and not wo.list)
+	v:close()
+	wo.wrap = true
+	v = single.open({
+		win = win,
+		old = { lines = OLD, ft = "lua", label = "a:x.lua" },
+		new = { lines = NEW, ft = "lua", label = "b:x.lua" },
+		opts = config.options,
+	})
+	H.check("lua: the window's wrap, no soft wrap", wo.wrap and not wo.linebreak and vim.w[win].diff_view_soft_wrap == nil)
+	v:close()
+	H.check("lua: wrap not reset on close", wo.wrap)
+	wo.wrap = false
+end)
+
 H.test("read-only: deleted file", function()
 	local win = api.nvim_get_current_win()
 	local v = single.open({ win = win, old = { lines = { "a", "b", "c" }, ft = "text", label = "gone" }, new = nil, opts = config.options })

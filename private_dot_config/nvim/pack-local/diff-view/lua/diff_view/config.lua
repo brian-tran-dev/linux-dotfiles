@@ -14,6 +14,9 @@ M.defaults = {
 	flatten_dirs = true,
 	icons = true,
 	title_max_lines = 3, -- panel titles wrap onto up to this many rows, then shorten in the middle
+	-- files of these filetypes soft-wrap in both views (wrap, linebreak, breakindent,
+	-- nolist, as vim-pencil's soft mode); other files: nowrap in the multi view
+	wrap_filetypes = { "markdown" },
 	commit_list_max = 5000, -- :dsingle without an argument lists at most this many commits
 	search_max_mb = 100, -- <leader>fg reads at most this much text (both sides, all files)
 	search_max_results = 5000, -- <leader>fg lists at most this many matching lines

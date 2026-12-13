@@ -65,6 +65,84 @@ local function view(win)
 	return api.nvim_win_call(win, vim.fn.winsaveview)
 end
 
+----------------------------------------------------------------------------------------
+-- Wrapping panes (soft-wrapped prose): positions in screen rows. Each walk measures at
+-- most a window height of lines (nvim_win_text_height, one line per call).
+----------------------------------------------------------------------------------------
+
+local function line_rows(win, l)
+	return math.max(1, api.nvim_win_text_height(win, { start_row = l - 1, end_row = l - 1 }).all)
+end
+
+--- Rows of the topline scrolled out of view ('skipcol' of a line longer than the window).
+local function skipped_rows(win, v)
+	if (v.skipcol or 0) <= 0 then
+		return 0
+	end
+	local info = vim.fn.getwininfo(win)[1]
+	local w = info and (info.width - info.textoff) or 0
+	return w > 0 and math.floor(v.skipcol / w) or 0
+end
+
+--- Continuous line position `rows` screen rows below the top of a wrapping window
+--- (line n spans [n, n+1) over its rows; past the last line one row a line).
+local function line_at_rows(win, v, rows, count)
+	local acc = -skipped_rows(win, v)
+	local l = v.topline
+	while l <= count do
+		local h = line_rows(win, l)
+		if acc + h > rows then
+			return l + (rows - acc) / h
+		end
+		acc = acc + h
+		l = l + 1
+	end
+	return l + (rows - acc)
+end
+
+--- Topline of a wrapping window that puts continuous line position `x` `rows` screen
+--- rows below its top (nearest whole line), within [1, count].
+local function top_for(win, x, rows, count)
+	local l = math.max(1, math.min(math.floor(x), count + 1))
+	local into = x - l
+	if l <= count then
+		into = into * line_rows(win, l)
+	end
+	local need, acc = rows - into, 0
+	while l > 1 do
+		local h = line_rows(win, l - 1)
+		if need - acc <= h / 2 then
+			break
+		end
+		acc = acc + h
+		l = l - 1
+	end
+	return math.max(1, math.min(l, count))
+end
+
+--- Lines a cursor may be on in a wrapping window with topline `top` without Neovim
+--- scrolling to it: 'scrolloff' screen rows from either edge.
+local function cursor_range(win, top, height, so, count)
+	local lo, acc = top, 0
+	if top > 1 then
+		while acc < so and lo < count do
+			acc = acc + line_rows(win, lo)
+			lo = lo + 1
+		end
+	end
+	local hi
+	hi, acc = top, 0
+	while hi <= count do
+		local h = line_rows(win, hi)
+		if acc + h > height - so then
+			break
+		end
+		acc = acc + h
+		hi = hi + 1
+	end
+	return lo, math.max(top, hi - 1)
+end
+
 local function remember(win)
 	local v = view(win)
 	known[win] = { topline = v.topline, leftcol = v.leftcol }
@@ -86,10 +164,21 @@ function S:_apply(src, dst)
 	local hd = api.nvim_win_get_height(dst)
 	local dbuf = api.nvim_win_get_buf(dst)
 	local count = api.nvim_buf_line_count(dbuf)
-	local mid = sv.topline + hs / 2
+	local swrap, dwrap = vim.wo[src].wrap, vim.wo[dst].wrap
+	local mid
+	if swrap then
+		mid = line_at_rows(src, sv, hs / 2, api.nvim_buf_line_count(api.nvim_win_get_buf(src)))
+	else
+		mid = sv.topline + hs / 2
+	end
 	local m2 = M.map(self.blocks, mid, from_right)
-	local top = math.floor(m2 - hd / 2 + 0.5)
-	top = math.max(1, math.min(top, count))
+	local top
+	if dwrap then
+		top = top_for(dst, m2, hd / 2, count)
+	else
+		top = math.floor(m2 - hd / 2 + 0.5)
+		top = math.max(1, math.min(top, count))
+	end
 	local dv = view(dst)
 	local new = { topline = top, leftcol = sv.leftcol }
 	-- keep the destination cursor inside the new view (respecting 'scrolloff'),
@@ -99,8 +188,13 @@ function S:_apply(src, dst)
 		so = vim.o.scrolloff
 	end
 	so = math.min(so, math.floor((hd - 1) / 2))
-	local lo = top + (top > 1 and so or 0)
-	local hi = math.min(count, top + hd - 1 - so)
+	local lo, hi
+	if dwrap then
+		lo, hi = cursor_range(dst, top, hd, so, count)
+	else
+		lo = top + (top > 1 and so or 0)
+		hi = math.min(count, top + hd - 1 - so)
+	end
 	if hi < lo then
 		hi = lo
 	end
@@ -222,6 +316,8 @@ function S:map_line(lnum, from_right)
 	local max = api.nvim_win_is_valid(dst) and api.nvim_buf_line_count(api.nvim_win_get_buf(dst)) or nil
 	return M.map_line(self.blocks, lnum, from_right, max)
 end
+
+M._line_at_rows, M._top_for = line_at_rows, top_for
 
 --- Align every linked window to `win` now (e.g. after opening or navigating).
 function S:sync_from(win)

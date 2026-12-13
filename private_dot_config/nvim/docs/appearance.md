@@ -17,4 +17,5 @@
 - twilight focus mode: `<leader>tf`.
 - neoscroll smooth scrolling: `<C-j>` / `<C-k>` (normal and insert).
 - Scrollbar with marks on the right edge of file windows: see [scrollbar.md](scrollbar.md).
+- Sticky scope lines at the top of file windows: see [sticky-scroll.md](sticky-scroll.md).
 - Colors in text: see [colors.md](colors.md).

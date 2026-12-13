@@ -5,7 +5,7 @@
 - Between them a narrow connector gutter (5 columns, not focusable) joins each changed block on the left to its block on the right with a filled band; added, deleted and changed blocks use different colours (`DiffViewConnectorAdd`, `…Delete`, `…Change`).
 - Each document keeps its natural shape and real line numbers: no filler lines are inserted. A deletion is a thin band from the deleted lines to the point where they were removed on the other side (and the reverse for additions).
 - Line backgrounds and word highlights as in the single view, on both sides.
-- Panes use `nowrap`.
+- Panes use `nowrap`, except files whose filetype is in `wrap_filetypes` (default `markdown`): both panes soft-wrap (`wrap`, `linebreak`, `breakindent`, `nolist`, as vim-pencil's soft mode), set before the first draw and given back when the view closes.
 
 ## Editing
 - The right pane is your real file buffer when the new side is the working tree, so you can edit it with LSP; the diff and connectors update after edits (debounced 120 ms).
@@ -14,7 +14,8 @@
 ## Synced scrolling
 - Scrolling either pane scrolls the other so corresponding lines stay level at the middle of the window: in unchanged regions the offset between sides is constant; inside a changed block the other side moves proportionally across the block.
 - The mapping is a sorted array of block boundaries; each scroll does one binary search (O(log blocks)).
-- Horizontal scrolling is mirrored between the panes.
+- Soft-wrapped panes count screen rows: the middle is the line at the middle row of the scrolled pane, and the other pane's topline is the one that puts the mapped line at its middle row (nearest whole line); its cursor is kept 'scrolloff' screen rows inside. Each scroll measures at most a window height of lines (`nvim_win_text_height`, one line per call).
+- Horizontal scrolling is mirrored between the panes (nothing to mirror when they wrap).
 - The cursor line is mirrored as a highlighted line on the other side.
 
 ## Connector drawing
@@ -39,6 +40,7 @@ Two renderers; option `connector_renderer` (`"auto"`) picks one (see [highlights
 ### Both
 - Only blocks visible in either pane are drawn; work per redraw is O(gutter width × visible rows) (image: about 3 ms for a full-height gutter).
 - Blocks partly scrolled out are clipped at the window edge.
+- A soft-wrapped pane's band ends sit at its lines' screen rows, measured for the lines in view (and two rows past it); lines above the view and further below count one row each, which keeps the ends in order.
 
 ## Navigation
 - `<leader>j` / `<leader>k` in either pane: next / previous changed block, both panes follow; "No more changes" at the ends.

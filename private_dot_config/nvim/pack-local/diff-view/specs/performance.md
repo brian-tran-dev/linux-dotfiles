@@ -4,7 +4,7 @@
 - Diff extmarks (line backgrounds, word highlights, deleted virtual lines) exist only for the visible lines plus one screen above and below; newly exposed lines are rendered on `WinScrolled`.
 - Tree highlights (status colours, marks) are placed for visible rows only.
 - Connector gutters redraw only the blocks visible in either pane.
-- Cursor and scroll handlers are O(1) or O(visible rows); scroll sync is one binary search.
+- Cursor and scroll handlers are O(1) or O(visible rows); scroll sync is one binary search (soft-wrapped panes add one `nvim_win_text_height` per line in view, for the middle line and the new topline).
 
 ## Debouncing
 - Tree preview while moving: 60 ms (`preview_debounce_ms`).

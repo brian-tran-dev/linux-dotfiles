@@ -49,6 +49,50 @@ function M.set_win_buf(win, buf)
 	end
 end
 
+--- Whether files of filetype `ft` soft-wrap in diff panes (option `wrap_filetypes`).
+---@param ft? string
+---@param opts? table
+---@return boolean
+function M.soft_wrap_ft(ft, opts)
+	if not ft or ft == "" then
+		return false
+	end
+	opts = opts or require("diff_view.config").options
+	for _, f in ipairs(opts.wrap_filetypes or {}) do
+		if f == ft then
+			return true
+		end
+	end
+	return false
+end
+
+--- Window options soft wrap sets (saved by the views before, restored after).
+M.SOFT_WRAP_WO = { "wrap", "linebreak", "breakindent", "list" }
+
+--- Soft wrap on a diff pane, as vim-pencil's soft mode sets it (wrap at word
+--- boundaries, wrapped rows indented like their line, no 'list' markers). Marks the
+--- window so `layout:pane_options` keeps it (it sets nowrap in the multi view).
+---@param win integer
+function M.set_soft_wrap(win)
+	if not api.nvim_win_is_valid(win) then
+		return
+	end
+	vim.w[win].diff_view_soft_wrap = true
+	local wo = vim.wo[win]
+	wo.wrap = true
+	wo.linebreak = true
+	wo.breakindent = true
+	wo.list = false
+end
+
+--- Forget the soft-wrap mark of a pane (its view closed).
+---@param win integer
+function M.clear_soft_wrap(win)
+	if api.nvim_win_is_valid(win) then
+		vim.w[win].diff_view_soft_wrap = nil
+	end
+end
+
 --- New read-only scratch buffer (no file, no swap, no undo, wiped when hidden).
 ---@param name? string  unique-ified buffer name shown in the winbar/statusline
 ---@param ft? string    filetype (treesitter highlighting); nil for none

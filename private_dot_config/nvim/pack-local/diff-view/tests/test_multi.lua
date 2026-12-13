@@ -216,6 +216,131 @@ H.test("multi view: editable right pane", function()
 	H.check("real buffer survives close", api.nvim_buf_is_valid(buf) and api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "C")
 end)
 
+H.test("multi view: markdown soft-wraps; bands and synced scrolling follow wrapped rows", function()
+	local left, gutter, right = layout()
+	local saved = {}
+	for _, w in ipairs({ left, right }) do
+		vim.wo[w].list = true
+		saved[w] = { vim.wo[w].wrap, vim.wo[w].linebreak, vim.wo[w].breakindent, vim.wo[w].list }
+	end
+	local long = ("word "):rep(30)
+	local old, new = {}, {}
+	for i = 1, 150 do
+		old[i] = (i % 3 == 0) and (long .. i) or ("line " .. i)
+	end
+	for i = 1, 150 do
+		if i == 31 then
+			for k = 1, 3 do
+				new[#new + 1] = "inserted " .. k
+			end
+		end
+		if i == 60 then
+			new[#new + 1] = (old[i]:gsub("word", "WORD", 3))
+		elseif i ~= 45 and i ~= 46 then
+			new[#new + 1] = old[i]
+		end
+	end
+	local v = multi.open({
+		left_win = left,
+		gutter_win = gutter,
+		right_win = right,
+		old = { lines = old, ft = "markdown", label = "a:x.md" },
+		new = { lines = new, ft = "markdown", label = "b:x.md" },
+		opts = config.options,
+	})
+	for _, w in ipairs({ left, right }) do
+		H.check("soft wrap", vim.wo[w].wrap and vim.wo[w].linebreak and vim.wo[w].breakindent and not vim.wo[w].list)
+		H.check("marked so the layout keeps it", vim.w[w].diff_view_soft_wrap == true)
+	end
+	H.check("long lines take several rows", api.nvim_win_text_height(left, { start_row = 2, end_row = 2 }).all > 1)
+
+	-- screen rows from the top of `win` (topline `top`) to the top of `line`
+	local function rows_to(win, top, line)
+		if line <= top then
+			return line - top
+		end
+		return api.nvim_win_text_height(win, { start_row = top - 1, end_row = line - 2 }).all
+	end
+	local function expect_ends(win, top, off, start, count)
+		if count > 0 then
+			return rows_to(win, top, start) + off, rows_to(win, top, start + count) + off
+		end
+		local b = rows_to(win, top, start + 1) + off
+		return b, b
+	end
+	local function check_bands(what)
+		local view = v.conn:view()
+		H.check(what .. ": row functions for wrapped panes", type(view.lrow) == "function" and type(view.rrow) == "function")
+		local rib = connector.ribbons(v.blocks, view)
+		-- ribbons keep block order from the first visible block; ends inside the window
+		-- are exact (past it a line counts one row)
+		local first
+		for i, b in ipairs(v.blocks) do
+			local _, lb = expect_ends(left, view.ltop, view.loff, b[1], b[2])
+			local _, rb = expect_ends(right, view.rtop, view.roff, b[3], b[4])
+			if not first and math.max(lb, rb) > -1 then
+				first = i
+			end
+		end
+		local H_ = view.height
+		local ok, n = #rib > 0, 0
+		for k, r in ipairs(rib) do
+			local b = v.blocks[first + k - 1]
+			local lt, lb = expect_ends(left, view.ltop, view.loff, b[1], b[2])
+			local rt, rb = expect_ends(right, view.rtop, view.roff, b[3], b[4])
+			for _, pair in ipairs({ { lt, r.lt }, { lb, r.lb }, { rt, r.rt }, { rb, r.rb } }) do
+				if pair[1] <= H_ then
+					n = n + 1
+					ok = ok and pair[1] == pair[2]
+				end
+			end
+		end
+		H.check(what .. ": visible bands at their lines' wrapped rows", ok and n > 0, { rib = rib, blocks = v.blocks, first = first, ltop = view.ltop, rtop = view.rtop })
+	end
+
+	local function level(src, dst, what)
+		local count = { [left] = #old, [right] = #new }
+		local sv = api.nvim_win_call(src, vim.fn.winsaveview)
+		local dv = api.nvim_win_call(dst, vim.fn.winsaveview)
+		local hs, hd = api.nvim_win_get_height(src), api.nvim_win_get_height(dst)
+		local ms = scrollsync._line_at_rows(src, sv, hs / 2, count[src])
+		local want = scrollsync.map(v.blocks, ms, src == right)
+		-- rows from the top of dst to the mapped position
+		local l = math.floor(want)
+		local h = api.nvim_win_text_height(dst, { start_row = l - 1, end_row = l - 1 }).all
+		local at = rows_to(dst, dv.topline, l) + (want - l) * h
+		local longest = api.nvim_win_text_height(dst, { start_row = 2, end_row = 2 }).all
+		H.check(what .. ": the mapped middle line is level (within half a long line)", math.abs(at - hd / 2) <= longest / 2 + 1, { at = at, mid = hd / 2, top = dv.topline, want = want })
+	end
+
+	api.nvim_win_call(left, function()
+		vim.fn.winrestview({ topline = 25, lnum = 25 })
+	end)
+	scrollsync._on_scrolled({ left })
+	level(left, right, "left scrolled")
+	H.check("other pane moved", vim.fn.line("w0", right) > 1)
+	check_bands("left scrolled")
+	api.nvim_win_call(right, function()
+		vim.fn.winrestview({ topline = 50, lnum = 50 })
+	end)
+	scrollsync._on_scrolled({ right })
+	level(right, left, "right scrolled")
+	check_bands("right scrolled")
+	local before = vim.fn.line("w0", right)
+	scrollsync._on_scrolled({ left, right })
+	H.check("no echo back to the source", vim.fn.line("w0", right) == before)
+	local cur = api.nvim_win_get_cursor(left)[1]
+	local top = vim.fn.line("w0", left)
+	H.check("the other pane's cursor kept in its view", cur >= top and cur <= vim.fn.line("w$", left), { cur, top, vim.fn.line("w$", left) })
+
+	v:close()
+	for _, w in ipairs({ left, right }) do
+		local now = { vim.wo[w].wrap, vim.wo[w].linebreak, vim.wo[w].breakindent, vim.wo[w].list }
+		H.check("close: options back", vim.deep_equal(now, saved[w]), { now, saved[w] })
+		H.check("close: mark cleared", vim.w[w].diff_view_soft_wrap == nil)
+	end
+end)
+
 H.test("scrollsync: chained instances share a window without ping-pong", function()
 	vim.cmd("only")
 	local function mkbuf(n)

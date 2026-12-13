@@ -14,6 +14,7 @@ What is configured in this Neovim setup and how it behaves.
 - [keymaps.md](keymaps.md) — leader, which-key groups and general keymaps.
 - [appearance.md](appearance.md) — theme, transparency, statusline, indent guides, focus mode, smooth scrolling.
 - [scrollbar.md](scrollbar.md) — VS Code's scrollbar without the mouse: overview ruler with git, search, diagnostic and cursor marks, slider on top (Kitty images or block characters).
+- [sticky-scroll.md](sticky-scroll.md) — VS Code's sticky scroll: the first lines of the functions / classes / headings the view is in stay at the top of the window.
 - [colors.md](colors.md) — color-hl and built-in LSP document colors.
 - [hover.md](hover.md) — pretty-hover LSP documentation float.
 - [git.md](git.md) — gitsigns, git-lens blame lines, diff-view (diffs, conflicts, file history).

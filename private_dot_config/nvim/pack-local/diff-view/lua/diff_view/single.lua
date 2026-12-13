@@ -294,6 +294,9 @@ function M.open(o)
 	self.ns = diffctl.ns_alloc({ self.win })
 	self.group = api.nvim_create_augroup("diff_view_single_" .. self.ns .. "_" .. self.win, { clear = true })
 	self.saved_wo = save_wo(self.win, { "statuscolumn", "foldenable", "winfixbuf" })
+	-- before the buffer goes in: showing it can wrap the window already (markdown's
+	-- ftplugin applies pencil's soft mode on BufWinEnter)
+	local pre_soft = save_wo(self.win, util.SOFT_WRAP_WO)
 	vim.wo[self.win].foldenable = false
 	if o.new and o.new.buf then
 		self.mode = "edit"
@@ -345,6 +348,16 @@ function M.open(o)
 		end
 		by_win[self.win] = self
 		vim.wo[self.win].statuscolumn = "%!v:lua.require'diff_view.single'.stc()"
+	end
+	-- soft wrap for prose filetypes (option wrap_filetypes), before the first draw:
+	-- deleted lines are split into rows by the window's wrap. Other files keep the
+	-- window's own wrap. Saved and restored only when set here.
+	local ft = self.mode == "edit" and vim.bo[self.buf].filetype or (self.new_ft or self.old_ft)
+	if util.soft_wrap_ft(ft, self.opts) then
+		self.saved_soft = pre_soft
+		util.set_soft_wrap(self.win)
+	else
+		util.clear_soft_wrap(self.win)
 	end
 	self:_autocmds()
 	self:render(true)
@@ -1223,6 +1236,10 @@ function V:close()
 		diffctl.release(self.win, b)
 	end
 	restore_wo(self.win, self.saved_wo)
+	if self.saved_soft then
+		restore_wo(self.win, self.saved_soft)
+		util.clear_soft_wrap(self.win)
+	end
 	if self.oldhl then
 		self.oldhl:free()
 	end

@@ -11,4 +11,5 @@ Plugins written for this config. Each folder has `specs/index.md` describing its
 - [color-hl/specs/index.md](color-hl/specs/index.md) — color-hl: highlights hex colors and color names (colorizer replacement).
 - [macro-slots/specs/index.md](macro-slots/specs/index.md) — macro-slots: macro recording slots and statusline (nvim-recorder replacement).
 - [scrollbar/specs/index.md](scrollbar/specs/index.md) — scrollbar: VS Code's scrollbar (overview ruler with git / search / diagnostic / cursor marks, slider on top) per file window and diff pane, without the mouse; Kitty image or block characters.
+- [sticky-scroll/specs/index.md](sticky-scroll/specs/index.md) — sticky-scroll: VS Code's sticky scroll (scope lines at the top of each file window, from aerial / treesitter folds / indentation).
 - [diff-view/specs/index.md](diff-view/specs/index.md) — diff-view: git diff, conflict and file-history views, single (VSCode) and multi-panel (JetBrains) modes, Rust diff engine.

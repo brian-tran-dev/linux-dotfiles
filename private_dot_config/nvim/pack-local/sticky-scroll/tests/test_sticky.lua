@@ -1,0 +1,554 @@
+-- Headless tests: nvim --clean --headless -l pack-local/sticky-scroll/tests/test_sticky.lua
+local here = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
+local root = vim.fn.fnamemodify(here, ":h")
+vim.opt.runtimepath:append(root)
+vim.o.termguicolors = true
+-- no columns/lines here: headless keeps an 80x24 grid, and redrawing with other
+-- sizes crashes Neovim 0.12
+
+local api = vim.api
+local passed, failed = 0, 0
+local test_no = 0
+--- After every test: no float may be left tied to a closed window (Neovim 0.12 frees
+--- memory twice when it draws one), and a full redraw must go through.
+local function screen_sane()
+	for _, w in ipairs(api.nvim_list_wins()) do
+		local c = api.nvim_win_get_config(w)
+		if c.relative == "win" and not api.nvim_win_is_valid(c.win) then
+			error("float " .. w .. " tied to closed window " .. tostring(c.win))
+		end
+	end
+	api.nvim__redraw({ flush = true })
+end
+--- SS_ONLY=3,7 runs only those tests (by number).
+local function test(name, fn)
+	test_no = test_no + 1
+	if vim.env.SS_ONLY and not vim.tbl_contains(vim.split(vim.env.SS_ONLY, ","), tostring(test_no)) then
+		return
+	end
+	local ok, err = xpcall(fn, debug.traceback)
+	if ok then
+		ok, err = xpcall(screen_sane, debug.traceback)
+	end
+	if ok then
+		passed = passed + 1
+	else
+		failed = failed + 1
+		print("FAIL " .. name .. ": " .. tostring(err))
+	end
+end
+local function eq(a, b, what)
+	if not vim.deep_equal(a, b) then
+		error(("%s: expected %s, got %s"):format(what or "value", vim.inspect(b), vim.inspect(a)), 2)
+	end
+end
+
+local model = require("sticky_scroll.model")
+local state = require("sticky_scroll.state")
+
+----------------------------------------------------------------------------------------
+-- Units
+----------------------------------------------------------------------------------------
+
+-- aerial's data module, faked: symbols as aerial keeps them
+local fake_items
+package.loaded["aerial.data"] = {
+	get = function()
+		return fake_items and { items = fake_items } or nil
+	end,
+}
+
+local function sym(lnum, end_lnum, children, sel)
+	return { lnum = lnum, end_lnum = end_lnum, children = children, selection_range = sel and { lnum = sel } or nil }
+end
+
+local function shape(el)
+	local out = {}
+	for _, c in ipairs(el.c) do
+		out[#out + 1] = { c.s, c.e, shape(c) }
+	end
+	return out
+end
+
+test("outline: name line to range end, one-line children skipped, same-line child gives way", function()
+	fake_items = {
+		sym(10, 40, {
+			sym(12, 12), -- one line: skipped
+			sym(14, 30, { sym(16, 20) }, 15), -- name on line 15
+			sym(10, 40, { sym(32, 38) }, 10), -- on its parent's name line: its children instead
+		}, 10),
+		sym(1, 5),
+	}
+	local r = model.outline(0)
+	eq(shape(r), {
+		{ 1, 5, {} },
+		{ 10, 40, { { 15, 30, { { 16, 20, {} } } }, { 32, 38, {} } } },
+	}, "tree")
+	assert(model.outline(0) == r, "cached while aerial's items are the same table")
+	fake_items = nil
+	eq(model.outline(0), nil, "no symbols")
+end)
+
+test("indentation: a line with deeper lines after it, ending one past the last deeper line", function()
+	local ind = model.indent_widths({
+		"def a():", -- 1
+		"    x = 1", -- 2
+		"    if y:", -- 3
+		"        z()", -- 4
+		"", -- 5
+		"    w()", -- 6
+		"", -- 7
+		"b = 2", -- 8
+		"c:", -- 9
+		"\tq", -- 10 (a tab)
+	}, 4)
+	eq(ind, { 0, 4, 4, 8, -1, 4, -1, 0, 0, 4 }, "widths (blank -1, tab to the next stop)")
+	local r = model.indent_tree(ind, 10)
+	eq(shape(r), { { 1, 7, { { 3, 5, {} } } }, { 9, 11, {} } }, "regions + 1, the last one past the end")
+end)
+
+test("syntax folds: treesitter's folds query, nested, only around the lines asked", function()
+	vim.cmd("enew")
+	local buf = api.nvim_get_current_buf()
+	api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"local function a()", -- 1
+		"  if x then", -- 2
+		"    y()", -- 3
+		"  end", -- 4
+		"end", -- 5
+		"local function b()", -- 6
+		"  z()", -- 7
+		"end", -- 8
+	})
+	vim.bo[buf].filetype = "lua"
+	vim.treesitter.start(buf, "lua")
+	local r = model.folds(buf, 3, 3)
+	eq(shape(r), { { 1, 5, { { 2, 4, {} } } } }, "the scopes of line 3")
+	vim.treesitter.stop(buf)
+	eq(model.folds(buf, 3, 3), nil, "no treesitter highlighting: no parse started")
+	vim.cmd("bwipeout!")
+end)
+
+local function tree(list)
+	local function mk(t)
+		local el = { s = t[1], e = t[2], c = {} }
+		for _, ch in ipairs(t[3] or {}) do
+			el.c[#el.c + 1] = mk(ch)
+		end
+		return el
+	end
+	local r = { c = {} }
+	for _, t in ipairs(list) do
+		r.c[#r.c + 1] = mk(t)
+	end
+	return r
+end
+
+test("candidates: VS Code's rules", function()
+	local r = tree({
+		{ 1, 2 }, -- two lines: never sticky
+		{ 3, 50, { { 3, 40, { { 5, 30 } } }, { 10, 20 } } }, -- child on the parent's line: skipped (and its own)
+		{ 60, 90 }, -- after the view
+	})
+	local c = state.candidates(r, 12, 55, 100)
+	eq(c, { { s = 3, e = 49, d = 0 }, { s = 10, e = 19, d = 1 } }, "around 12..55")
+	eq(#state.candidates(tree({ { 95, 101 } }), 96, 100, 100), 1, "one past the end of the buffer: allowed")
+	eq(#state.candidates(tree({ { 95, 102 } }), 96, 100, 100), 0, "beyond: not")
+	eq(
+		#state.candidates(tree({ { 1, 10 }, { 20, 30 } }), 15, 18, 100),
+		0,
+		"ended above the view, the next starts below it"
+	)
+	eq(#state.candidates(tree({ { 1, 16 }, { 20, 30 } }), 15, 18, 100), 1, "the one the view is in")
+end)
+
+test("pick: a slot for a scope above it, until its last line passes the slot", function()
+	-- rows: line l at row l - top
+	local top = 20
+	local function top_of(l)
+		return l - top
+	end
+	local function bottom_of(l)
+		return l - top + 1
+	end
+	local c = { { s = 10, e = 40, d = 0 }, { s = 21, e = 30, d = 1 }, { s = 22, e = 29, d = 2 } }
+	eq(state.pick(c, top_of, bottom_of, 5), { 10 }, "line 21 at row 1: in view right under slot 0")
+	top = 21
+	eq(state.pick(c, top_of, bottom_of, 5), { 10, 21, 22 }, "21 went up; 22 is at row 1, under slot 1")
+	eq(state.pick(c, top_of, bottom_of, 2), { 10, 21 }, "at most max")
+	top = 29 -- line 30 (the end of 21..30 is line 30's previous: 30 - 1 = e) ... e = 30: bottom row 2
+	eq(state.pick(c, top_of, bottom_of, 5), { 10, 21 }, "22..29 ended above slot 2: only two")
+	top = 30 -- e = 30 at row 0: its bottom is row 1, the slot is 1
+	eq(state.pick(c, top_of, bottom_of, 5), { 10 }, "21..30 slid away when its last line reached its slot")
+end)
+
+----------------------------------------------------------------------------------------
+-- In a window
+----------------------------------------------------------------------------------------
+
+local ss = require("sticky_scroll")
+ss.setup({})
+
+-- function f<k>() with a 30-line table and a 20-line if inside
+local function lua_lines()
+	local lines = { "local M = {}", "" }
+	for f = 1, 3 do
+		lines[#lines + 1] = ("function M.f%d()"):format(f)
+		lines[#lines + 1] = "  local t = {"
+		for i = 1, 30 do
+			lines[#lines + 1] = ("    a%d = %d,"):format(i, i)
+		end
+		lines[#lines + 1] = "  }"
+		lines[#lines + 1] = "  if t then"
+		for i = 1, 20 do
+			lines[#lines + 1] = ("    print(%d)"):format(i)
+		end
+		lines[#lines + 1] = "  end"
+		lines[#lines + 1] = "end"
+		lines[#lines + 1] = ""
+	end
+	lines[#lines + 1] = "return M"
+	return lines
+end
+
+local function lua_buf()
+	vim.cmd("enew")
+	local buf = api.nvim_get_current_buf()
+	api.nvim_buf_set_lines(buf, 0, -1, false, lua_lines())
+	vim.bo[buf].filetype = "lua"
+	vim.treesitter.start(buf, "lua")
+	vim.bo[buf].modified = false
+	return buf
+end
+
+local function shown(win)
+	win = win or api.nvim_get_current_win()
+	local st = ss._wins[win]
+	local out = {}
+	for _, f in ipairs(st and st.floats or {}) do
+		out[#out + 1] = api.nvim_win_call(f, function()
+			return vim.fn.line(".")
+		end)
+	end
+	return out
+end
+
+-- the top line at `top` without moving the cursor rule in: the cursor goes along
+local function top_at(top)
+	vim.wo.scrolloff = 0
+	vim.fn.winrestview({ topline = top, lnum = top + 6 })
+	ss.request(api.nvim_get_current_win())
+end
+
+test("a window: the scopes of the view stick, as one-row floats under a winbar", function()
+	lua_buf()
+	local win = api.nvim_get_current_win()
+	top_at(40)
+	eq(shown(), { 3, 36 }, "function and if around line 40")
+	local st = ss._wins[win]
+	local cfg = api.nvim_win_get_config(st.floats[1])
+	eq(
+		{ cfg.relative, cfg.win, cfg.row, cfg.col, cfg.height, cfg.width },
+		{ "win", win, 0, 0, 1, api.nvim_win_get_width(win) },
+		"first float"
+	)
+	eq({ cfg.focusable, cfg.zindex }, { false, 9 }, "not focusable, under the scrollbar")
+	eq(api.nvim_win_get_config(st.floats[2]).row, 1, "second row")
+	eq(api.nvim_win_get_buf(st.floats[1]), api.nvim_get_current_buf(), "the buffer itself")
+	eq(vim.wo[st.floats[2]].winhighlight:find("StickyScrollBottom") ~= nil, true, "the last one has the shadow")
+	eq(vim.wo[st.floats[1]].winhighlight:find("StickyScrollBottom") == nil, true, "not the first")
+	eq(vim.wo[st.floats[1]].number, false, "no numbers in the window: none")
+	eq(vim.wo[st.floats[1]].foldcolumn, "0", "and no gutter")
+	vim.wo[win].number = true
+	vim.wo[win].signcolumn = "yes"
+	ss.request(win)
+	eq(vim.wo[st.floats[1]].numberwidth, vim.fn.getwininfo(win)[1].textoff, "numbers as wide as the window's gutter")
+	vim.wo[win].number = false
+	vim.wo[win].signcolumn = "auto"
+	ss.request(win)
+	vim.wo[win].winbar = "bar"
+	ss.request(win)
+	eq(api.nvim_win_get_config(st.floats[1]).row, 1, "under the winbar")
+	vim.wo[win].winbar = ""
+	ss.request(win)
+	top_at(60)
+	eq(shown(), {}, "a function's first line at the top: nothing above it")
+	top_at(61)
+	eq(shown(), { 60, 61 }, "its line went under the top row")
+	top_at(56)
+	eq(shown(), { 3 }, "the if ended above slot 1 (its last line before 'end' passed)")
+	top_at(58)
+	eq(shown(), {}, "the function's last line before 'end' passed slot 0")
+end)
+
+test("at most 5 lines and a quarter of the window", function()
+	vim.cmd("enew")
+	local lines = {}
+	for d = 0, 7 do
+		lines[#lines + 1] = string.rep("  ", d) .. "do"
+	end
+	for i = 1, 60 do
+		lines[#lines + 1] = string.rep("  ", 8) .. "x" .. i
+	end
+	for d = 7, 0, -1 do
+		lines[#lines + 1] = string.rep("  ", d) .. "end"
+	end
+	api.nvim_buf_set_lines(0, 0, -1, false, lines)
+	local win = api.nvim_get_current_win()
+	top_at(30)
+	local h = vim.fn.getwininfo(win)[1].height
+	eq(#shown(), math.min(5, math.floor(h * 0.25 + 0.5)), "capped (indentation scopes, 8 deep)")
+	vim.cmd("split")
+	api.nvim_win_set_height(0, 8)
+	top_at(30)
+	eq(#shown(), 2, "8 rows: a quarter is 2")
+	vim.cmd("close")
+	vim.cmd("bwipeout!")
+end)
+
+test("the cursor never stays under them: k scrolls, a view scroll moves the cursor", function()
+	lua_buf()
+	local win = api.nvim_get_current_win()
+	vim.fn.winrestview({ topline = 40, lnum = 42 })
+	ss.request(win)
+	eq(#shown(), 2, "two lines")
+	vim.cmd("normal! k") -- to row 1: under the second
+	ss.request(win)
+	eq(vim.fn.winline() - 1 >= #shown(), true, "cursor below them")
+	eq(vim.fn.line("."), 41, "cursor kept its line")
+	eq(vim.fn.line("w0") < 40, true, "the view scrolled up")
+	-- CTRL-E until the cursor would go under: it moves down instead, the view stays
+	local top = vim.fn.line("w0")
+	for _ = 1, 6 do
+		vim.cmd("normal! \5")
+		ss.request(win)
+	end
+	eq(vim.fn.line("w0"), top + 6, "the view scrolled down")
+	eq(vim.fn.winline() - 1 >= #shown(), true, "cursor below them")
+	vim.cmd("bwipeout!")
+end)
+
+test("zt / z<CR>: the line goes right below the sticky lines, the cursor stays on it", function()
+	lua_buf()
+	local win = api.nvim_get_current_win()
+	vim.fn.winrestview({ topline = 30, lnum = 41 })
+	ss.request(win)
+	api.nvim_feedkeys("zt", "xt", false) -- typed: vim.on_key sees it
+	ss.request(win)
+	eq(vim.fn.line("."), 41, "cursor stays")
+	eq(vim.fn.winline() - 1, #shown(), "its line right under them")
+	eq(#shown() > 0, true, "sticky lines shown")
+	-- a scroll by itself still moves the cursor
+	for _ = 1, 3 do
+		api.nvim_feedkeys("\5", "xt", false)
+		ss.request(win)
+	end
+	eq(vim.fn.winline() - 1 >= #shown(), true, "after CTRL-E the cursor is below them")
+	vim.cmd("bwipeout!")
+end)
+
+test("folds: a closed fold is one row; scopes inside one are hidden", function()
+	lua_buf()
+	local win = api.nvim_get_current_win()
+	vim.wo[win].foldmethod = "manual"
+	vim.cmd("37,56fold") -- the if's body
+	vim.fn.winrestview({ topline = 35, lnum = 57 })
+	ss.request(win)
+	-- rows: 35 '}', 36 'if', fold, 57 'end' ...: the function only
+	eq(shown(), { 3 }, "fold as one row")
+	vim.cmd("normal! zE")
+	vim.cmd("bwipeout!")
+end)
+
+test("wrapped lines count their rows", function()
+	vim.cmd("enew")
+	local lines = { "do" }
+	for i = 1, 40 do
+		lines[#lines + 1] = "  " .. string.rep("word ", i == 3 and 60 or 2) .. i
+	end
+	lines[#lines + 1] = "end"
+	api.nvim_buf_set_lines(0, 0, -1, false, lines)
+	local win = api.nvim_get_current_win()
+	vim.wo[win].wrap = true
+	top_at(2)
+	eq(shown(), { 1 }, "the do block")
+	vim.wo[win].wrap = false
+	vim.cmd("bwipeout!")
+end)
+
+test("which windows: files only; floats, terminals, nofile, excluded ones get none", function()
+	lua_buf()
+	local win = api.nvim_get_current_win()
+	top_at(40)
+	eq(#shown(), 2, "a file")
+	vim.w[win].sticky_scroll = false
+	ss.request(win)
+	eq(ss._wins[win], nil, "w:sticky_scroll = false")
+	vim.w[win].sticky_scroll = nil
+	ss.request(win)
+	eq(#shown(), 2, "back")
+	vim.bo.buftype = "nofile"
+	ss.request(win)
+	eq(ss._wins[win], nil, "nofile")
+	vim.bo.buftype = ""
+	vim.bo.filetype = "dashboard"
+	ss.request(win)
+	eq(ss._wins[win], nil, "excluded filetype")
+	local f = api.nvim_open_win(
+		api.nvim_get_current_buf(),
+		false,
+		{ relative = "editor", row = 1, col = 1, width = 20, height = 5 }
+	)
+	ss.request(f)
+	eq(ss._wins[f], nil, "a float")
+	api.nvim_win_close(f, true)
+	vim.cmd("bwipeout!")
+end)
+
+test("window closed: its sticky lines go with it; :only and :q in a tab", function()
+	lua_buf()
+	vim.cmd("split")
+	local w2 = api.nvim_get_current_win()
+	top_at(40)
+	assert(#shown(w2) > 0, "shown in the split")
+	local fl = vim.deepcopy(ss._wins[w2].floats)
+	vim.cmd("close")
+	for _, f in ipairs(fl) do
+		eq(api.nvim_win_is_valid(f), false, "float closed with its window")
+	end
+	vim.cmd("split")
+	top_at(40)
+	vim.cmd("only")
+	vim.wait(50)
+	ss.request(api.nvim_get_current_win())
+	eq(#api.nvim_list_wins() - #shown(), 1, ":only leaves the window and its own sticky lines")
+	vim.cmd("tabnew")
+	lua_buf()
+	top_at(40)
+	vim.cmd("q")
+	eq(#api.nvim_list_tabpages(), 1, ":q closed the tab")
+	vim.cmd("bwipeout!")
+end)
+
+test("toggle, info", function()
+	lua_buf()
+	top_at(40)
+	assert(#shown() > 0)
+	ss.toggle()
+	eq(#shown(), 0, "off")
+	eq(ss.is_enabled(), false, "off")
+	ss.toggle()
+	top_at(40)
+	eq(#shown(), 2, "on")
+	assert(ss.info():find("scopes from folds"), ss.info())
+	vim.cmd("bwipeout!")
+end)
+
+test("focus: k moves up, Enter jumps to that line", function()
+	lua_buf()
+	local win = api.nvim_get_current_win()
+	vim.fn.winrestview({ topline = 40, lnum = 45 })
+	ss.request(win)
+	eq(shown(), { 3, 36 }, "two")
+	-- what the float looks like while it waits for a key
+	local seen
+	local real = vim.fn.getcharstr
+	local keys = { "k", "\r" }
+	vim.fn.getcharstr = function()
+		local st = ss._wins[win]
+		seen = seen or { st.focus, vim.wo[st.floats[st.focus]].winhighlight }
+		return table.remove(keys, 1)
+	end
+	ss.focus()
+	vim.fn.getcharstr = real
+	eq(seen[1], 2, "starts on the last line")
+	assert(seen[2]:find("NormalFloat:StickyScrollFocusBottom", 1, true), seen[2])
+	eq(api.nvim_win_get_cursor(win)[1], 3, "jumped to the function line")
+	eq(ss._wins[win].focus, nil, "focus ends")
+	vim.fn.winrestview({ topline = 40, lnum = 45 })
+	ss.request(win)
+	vim.fn.getcharstr = function()
+		return "\27"
+	end
+	ss.focus()
+	vim.fn.getcharstr = real
+	eq(api.nvim_win_get_cursor(win)[1], 45, "Esc: stays")
+	vim.cmd("bwipeout!")
+end)
+
+test("aerial's symbols: the hook redraws; outline before folds", function()
+	local calls = 0
+	package.loaded["aerial.config"] = {
+		post_add_all_symbols = function(_, items)
+			calls = calls + 1
+			return items
+		end,
+	}
+	ss.disable()
+	ss.enable()
+	local cfg = package.loaded["aerial.config"]
+	local buf = lua_buf()
+	fake_items = { sym(3, 58, { sym(36, 57) }, 3) }
+	local out = cfg.post_add_all_symbols(buf, { 1 }, {})
+	eq(out, { 1 }, "items passed through")
+	eq(calls, 1, "the earlier hook still runs")
+	-- aerial.setup() again: its config keys replaced, hooked again on the next window
+	local mine = cfg.post_add_all_symbols
+	cfg.post_add_all_symbols = function(_, items)
+		return items
+	end
+	vim.api.nvim_exec_autocmds("BufWinEnter", {})
+	assert(cfg.post_add_all_symbols ~= mine and cfg.post_add_all_symbols(buf, { 2 }, {})[1] == 2, "re-hooked")
+	top_at(40)
+	vim.wait(20)
+	eq(ss._wins[api.nvim_get_current_win()].model, "outline", "outline first")
+	eq(shown(), { 3, 36 }, "from the outline")
+	fake_items = nil
+	vim.cmd("bwipeout!")
+end)
+
+test("screen: text and line numbers as the window shows them, the shadow under the last", function()
+	local S = dofile(here .. "/lib/screen.lua")
+	local s = S.new(60, 20, { "--cmd", "set rtp+=" .. root })
+	local ok, err = pcall(function()
+		s:lua(
+			[[
+			vim.o.termguicolors = true
+			vim.api.nvim_set_hl(0, "Normal", { fg = "#dddddd", bg = "#202020" })
+			vim.api.nvim_set_hl(0, "LineNr", { fg = "#777777" })
+			require("sticky_scroll").setup({})
+			vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+			vim.bo.filetype = "lua"
+			vim.treesitter.start(0, "lua")
+			vim.wo.number = true
+			vim.fn.winrestview({ topline = 40, lnum = 46 })
+		]],
+			lua_lines()
+		)
+		s:lua("require('sticky_scroll').request(vim.api.nvim_get_current_win())")
+		eq(s:line(0):sub(1, 18), "  3 function M.f1(", "first sticky row")
+		eq(s:line(1, true):sub(1, 15), " 36   if t then", "second")
+		local nr = s:cell(0, 2, true)
+		eq(nr.fg, 0x777777, "line number colour")
+		eq(nr.bg, 0x202020, "editor background")
+		local fn = s:cell(0, 4, true)
+		eq(fn.bg, 0x202020, "text on the editor background")
+		eq(fn.attrs.underline, nil, "no shadow on the first row")
+		local last = s:cell(1, 30, true)
+		eq(last.attrs.underline, true, "shadow under the last row, to its end")
+		eq(last.attrs.special, 0x000000, "VS Code's shadow colour")
+		eq(s:cell(1, 1, true).attrs.underline, true, "under its number too")
+		s:lua("vim.wo.relativenumber = true")
+		s:lua("require('sticky_scroll').request(vim.api.nvim_get_current_win())")
+		eq(s:line(0):sub(1, 18), " 43 function M.f1(", "relative to the cursor line (46)")
+		eq(s:line(1):sub(1, 15), " 10   if t then", "second")
+	end)
+	s:close()
+	assert(ok, err)
+end)
+
+print(("sticky-scroll: %d passed, %d failed"):format(passed, failed))
+if failed > 0 then
+	os.exit(1)
+end
+vim.cmd("qa!")

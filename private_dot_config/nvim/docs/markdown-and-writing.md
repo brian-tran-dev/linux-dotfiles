@@ -17,5 +17,8 @@
 
 ## Writer mode
 - vim-pencil soft wrap is enabled from `ftplugin/markdown.lua`, `text.lua`, `typst.lua` and `tex.lua`.
-- `<leader>.tp` toggles pencil in those filetypes.
+- Markdown soft-wraps in every window it is shown in, also when the file was first loaded without one (an LSP jump, a picker preview, `:badd`) and in floats: the ftplugin re-applies pencil's soft mode on `BufWinEnter` while it is on for the buffer.
+- `<leader>.tp` toggles pencil in those filetypes; off stays off when the buffer is shown again.
+- In diff-view (both views) markdown panes soft-wrap too, see [git.md](git.md).
+- `nvim --clean --headless -l tests/markdown_wrap.lua` checks the ways a markdown file can be opened, `TogglePencil`, and that code windows are untouched.
 - TeX: `<leader>.c` saves and compiles with `lualatex`; twilight focus mode is enabled.

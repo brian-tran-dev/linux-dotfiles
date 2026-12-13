@@ -36,14 +36,65 @@ local function text_top(win)
 	return info.winrow - 1 + (info.winbar or 0)
 end
 
+--- Rows from the top of a pane's text area to the top of line `line` (continuous).
+--- `rowf` is the pane's row function when it wraps (M.row_fn); else one row a line.
+local function row_of(line, top, rowf)
+	if rowf then
+		return rowf(line)
+	end
+	return line - top
+end
+
 --- Band ends on one side, in gutter rows (floats). A zero-line side is a thin band
 --- (half a row) centred on the boundary.
-local function ends(start, count, top, off)
+local function ends(start, count, top, off, rowf)
 	if count > 0 then
-		return start - top + off, start + count - top + off
+		return row_of(start, top, rowf) + off, row_of(start + count, top, rowf) + off
 	end
-	local b = start + 1 - top + off
+	local b = row_of(start + 1, top, rowf) + off
 	return b - 0.25, b + 0.25
+end
+
+--- Row function of a wrapping pane: line -> rows from the top of its text area to
+--- the top of that line, measured with nvim_win_text_height for the lines in view
+--- only (lines above the view and past the measured ones count one row each, which
+--- keeps it increasing: band order and the visibility search rely on it). nil when
+--- the pane does not wrap (then a line is a row).
+---@param win integer
+---@param top integer topline
+---@param height integer rows to measure (the pane's height)
+---@return fun(line: integer): number|nil
+function M.row_fn(win, top, height)
+	if not vim.wo[win].wrap then
+		return nil
+	end
+	local count = api.nvim_buf_line_count(api.nvim_win_get_buf(win))
+	-- a topline longer than the window can start scrolled into ('skipcol')
+	local skip = 0
+	local view = api.nvim_win_call(win, vim.fn.winsaveview)
+	if (view.skipcol or 0) > 0 then
+		local info = vim.fn.getwininfo(win)[1]
+		local w = info and (info.width - info.textoff) or 0
+		if w > 0 then
+			skip = math.floor(view.skipcol / w)
+		end
+	end
+	local tops = { [top] = -skip }
+	local acc, l = -skip, top
+	while l <= count and acc <= height + 2 do
+		acc = acc + api.nvim_win_text_height(win, { start_row = l - 1, end_row = l - 1 }).all
+		l = l + 1
+		tops[l] = acc
+	end
+	local last = l
+	return function(x)
+		if x <= top then
+			return x - top - skip
+		elseif x >= last then
+			return tops[last] + (x - last)
+		end
+		return tops[x]
+	end
 end
 
 --- Rasterize blocks into rows of cells. Pure; exposed for tests.
@@ -61,8 +112,8 @@ function M.raster(blocks, view)
 	-- first block whose lower end (either side) is below the top of the gutter;
 	-- both ends grow with the block index, so their max does too.
 	local function bottom(b)
-		local _, lb = ends(b[1], b[2], view.ltop, view.loff)
-		local _, rb = ends(b[3], b[4], view.rtop, view.roff)
+		local _, lb = ends(b[1], b[2], view.ltop, view.loff, view.lrow)
+		local _, rb = ends(b[3], b[4], view.rtop, view.roff, view.rrow)
 		return math.max(lb, rb)
 	end
 	local lo, hi, first = 1, #blocks, #blocks + 1
@@ -77,8 +128,8 @@ function M.raster(blocks, view)
 	end
 	for i = first, #blocks do
 		local b = blocks[i]
-		local lt, lb = ends(b[1], b[2], view.ltop, view.loff)
-		local rt, rb = ends(b[3], b[4], view.rtop, view.roff)
+		local lt, lb = ends(b[1], b[2], view.ltop, view.loff, view.lrow)
+		local rt, rb = ends(b[3], b[4], view.rtop, view.roff, view.rrow)
 		if lt >= H and rt >= H then
 			break
 		end
@@ -114,19 +165,19 @@ end
 function M.ribbons(blocks, view)
 	local H = view.height
 	local out = {}
-	local function side(start, count, top, off)
+	local function side(start, count, top, off, rowf)
 		if count > 0 then
-			return start - top + off, start + count - top + off
+			return row_of(start, top, rowf) + off, row_of(start + count, top, rowf) + off
 		end
-		local b = start + 1 - top + off
+		local b = row_of(start + 1, top, rowf) + off
 		return b, b
 	end
 	local lo, hi, first = 1, #blocks, #blocks + 1
 	while lo <= hi do
 		local mid = math.floor((lo + hi) / 2)
 		local b = blocks[mid]
-		local _, lb = side(b[1], b[2], view.ltop, view.loff)
-		local _, rb = side(b[3], b[4], view.rtop, view.roff)
+		local _, lb = side(b[1], b[2], view.ltop, view.loff, view.lrow)
+		local _, rb = side(b[3], b[4], view.rtop, view.roff, view.rrow)
 		if math.max(lb, rb) > -1 then
 			first = mid
 			hi = mid - 1
@@ -136,8 +187,8 @@ function M.ribbons(blocks, view)
 	end
 	for i = first, #blocks do
 		local b = blocks[i]
-		local lt, lb = side(b[1], b[2], view.ltop, view.loff)
-		local rt, rb = side(b[3], b[4], view.rtop, view.roff)
+		local lt, lb = side(b[1], b[2], view.ltop, view.loff, view.lrow)
+		local rt, rb = side(b[3], b[4], view.rtop, view.roff, view.rrow)
 		if lt > H + 1 and rt > H + 1 then
 			break
 		end
@@ -278,16 +329,22 @@ function C:_valid()
 		and api.nvim_buf_is_valid(self.buf)
 end
 
---- Current geometry (exposed for tests).
+--- Current geometry (exposed for tests). `lrow` / `rrow`: row functions of panes
+--- that wrap (M.row_fn), so bands follow wrapped lines; nil for nowrap panes.
 function C:view()
 	local g0 = text_top(self.gutter_win)
+	local height = api.nvim_win_get_height(self.gutter_win)
+	local ltop = vim.fn.line("w0", self.left_win)
+	local rtop = vim.fn.line("w0", self.right_win)
 	return {
 		width = api.nvim_win_get_width(self.gutter_win),
-		height = api.nvim_win_get_height(self.gutter_win),
-		ltop = vim.fn.line("w0", self.left_win),
-		rtop = vim.fn.line("w0", self.right_win),
+		height = height,
+		ltop = ltop,
+		rtop = rtop,
 		loff = text_top(self.left_win) - g0,
 		roff = text_top(self.right_win) - g0,
+		lrow = M.row_fn(self.left_win, ltop, height),
+		rrow = M.row_fn(self.right_win, rtop, height),
 	}
 end
 

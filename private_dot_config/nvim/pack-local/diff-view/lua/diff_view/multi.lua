@@ -52,7 +52,7 @@ end
 local V = {}
 V.__index = V
 
-local WO = { "wrap", "foldenable", "winfixbuf" }
+local WO = { "wrap", "linebreak", "breakindent", "list", "foldenable", "winfixbuf" }
 
 function M.open(o)
 	local self = setmetatable({
@@ -96,8 +96,20 @@ function M.open(o)
 	else
 		diffctl.gitlens(self.right_buf, true)
 	end
+	-- soft wrap for prose filetypes (option wrap_filetypes), else nowrap; set before the
+	-- first draw: connectors and synced scrolling measure wrapped rows
+	local ft = (o.new and o.new.ft) or (o.old and o.old.ft)
+	if not ft or ft == "" then
+		ft = vim.bo[self.right_buf].filetype
+	end
+	self.soft_wrap = util.soft_wrap_ft(ft, self.opts)
 	for _, w in ipairs({ self.left_win, self.right_win }) do
-		vim.wo[w].wrap = false
+		if self.soft_wrap then
+			util.set_soft_wrap(w)
+		else
+			util.clear_soft_wrap(w)
+			vim.wo[w].wrap = false
+		end
 		vim.wo[w].foldenable = false
 	end
 	self.ns_left = diffctl.ns_alloc({ self.left_win })
@@ -424,6 +436,8 @@ function V:close()
 	end
 	restore_wo(self.left_win, self.saved_left)
 	restore_wo(self.right_win, self.saved_right)
+	util.clear_soft_wrap(self.left_win)
+	util.clear_soft_wrap(self.right_win)
 	self.result, self.blocks = nil, nil
 end
 
