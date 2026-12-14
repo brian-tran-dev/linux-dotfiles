@@ -49,8 +49,8 @@
 
 ## Not copied from VS Code
 - Ctrl+hover underlining of definitions (only the Ctrl+click jump).
-- The shadow under the last line, and the editor's background: a background of their own instead (rendering.md "Colours").
-- Added: an icon for each line's kind (rendering.md "Icons").
+- The shadow under the last line (rendering.md "Colours").
+- Added: an icon for each line's kind, on a background of its own (rendering.md "Icons").
 - The partial push of the last line by pixels (whole rows here).
 - The `scrollWithEditor` option (sticky lines always follow horizontal scrolling).
 - The keyboard focus mode (a picker instead, see "Jump to a sticky line").

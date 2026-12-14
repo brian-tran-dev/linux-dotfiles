@@ -236,6 +236,14 @@ end
 -- the top line at `top` without moving the cursor rule in: the cursor goes along
 -- the icons for line 3 (a function) and 36 (an if), as the plugin's own table has them
 local FN, KW = "\u{eabe}", "\u{eb62}"
+-- a screen row starts with `want`
+local function starts(line, want, msg)
+	eq(line:sub(1, #want), want, msg)
+end
+-- an icon in the statuscolumn: on its background (a space each side), then a space
+local function badge(icon, grp)
+	return "%#StickyScrollIcon" .. (grp or "Other") .. "# " .. icon .. " %* "
+end
 
 local function top_at(top)
 	vim.wo.scrolloff = 0
@@ -260,15 +268,15 @@ test("a window: the scopes of the view stick, as one-row floats", function()
 	eq(api.nvim_win_get_buf(st.floats[1]), api.nvim_get_current_buf(), "the buffer itself")
 	eq(vim.wo[st.floats[1]].winhighlight, vim.wo[st.floats[2]].winhighlight, "the last one as the others: no shadow")
 	eq(vim.wo[st.floats[1]].number, false, "numbers: the float's column is its 'statuscolumn'")
-	eq(vim.wo[st.floats[1]].statuscolumn, "%#StickyScrollIcon#" .. FN .. "%* ", "no numbers in the window: the icon")
-	eq(vim.wo[st.floats[2]].statuscolumn, "%#StickyScrollIcon#" .. KW .. "%* ", "an if: the keyword icon")
+	eq(vim.wo[st.floats[1]].statuscolumn, badge(FN), "no numbers in the window: the icon")
+	eq(vim.wo[st.floats[2]].statuscolumn, badge(KW), "an if: the keyword icon")
 	vim.wo[win].number = true
 	vim.wo[win].signcolumn = "yes"
 	ss.request(win)
 	local t = vim.fn.getwininfo(win)[1].textoff
 	eq(
 		vim.wo[st.floats[1]].statuscolumn,
-		"%#StickyScrollLineNumber#" .. string.rep(" ", t - 2) .. "3 %#StickyScrollIcon#" .. FN .. "%* ",
+		"%#StickyScrollLineNumber#" .. string.rep(" ", t - 2) .. "3 " .. badge(FN),
 		"the number right-aligned in the window's gutter, then the icon"
 	)
 	vim.wo[win].number = false
@@ -531,7 +539,7 @@ test("aerial's symbols: the hook redraws; outline before folds", function()
 	vim.cmd("bwipeout!")
 end)
 
-test("screen: text and line numbers as the window shows them, an icon, a background of their own", function()
+test("screen: text and line numbers as the window shows them, an icon on a background of its own", function()
 	local S = dofile(here .. "/lib/screen.lua")
 	local s = S.new(60, 20, { "--cmd", "set rtp+=" .. root })
 	local ok, err = pcall(function()
@@ -542,8 +550,12 @@ test("screen: text and line numbers as the window shows them, an icon, a backgro
 			vim.api.nvim_set_hl(0, "LineNr", { fg = "#777777" })
 			vim.api.nvim_set_hl(0, "NormalFloat", { bg = "#303040" })
 			vim.api.nvim_set_hl(0, "Comment", { fg = "#8080ff" })
+			vim.api.nvim_set_hl(0, "DiffAdd", { bg = "#003300" })
 			require("sticky_scroll").setup({})
 			vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+			-- line 36 as an added line in a diff
+			local ns = vim.api.nvim_create_namespace("test_diff")
+			vim.api.nvim_buf_set_extmark(0, ns, 35, 0, { line_hl_group = "DiffAdd" })
 			vim.bo.filetype = "lua"
 			vim.treesitter.start(0, "lua")
 			vim.wo.number = true
@@ -552,65 +564,104 @@ test("screen: text and line numbers as the window shows them, an icon, a backgro
 			lua_lines()
 		)
 		s:lua("require('sticky_scroll').request(vim.api.nvim_get_current_win())")
-		eq(s:line(0):sub(1, 4 + #FN + 15), "  3 " .. FN .. " function M.f1(", "first sticky row: number, icon, text")
-		eq(s:line(1, true):sub(1, 4 + #KW + 12), " 36 " .. KW .. "   if t then", "second")
+		starts(s:line(0), "  3  " .. FN .. "  function M.f1(", "first sticky row: number, icon, text")
+		starts(s:line(1, true), " 36  " .. KW .. "    if t then", "second")
+		-- Normal's background: reported as the default (none) in the window, as itself in a float
+		local function bg(row, col)
+			return s:cell(row, col, true).bg or 0x202020
+		end
+		eq(bg(2, 10), 0x202020, "the text below: the editor's background")
 		local nr = s:cell(0, 2, true)
-		eq({ nr.fg, nr.bg }, { 0x777777, 0x303040 }, "line number: its colour, on the sticky background")
-		local icon = s:cell(0, 4, true)
-		eq({ icon.text, icon.fg, icon.bg }, { FN, 0x8080ff, 0x303040 }, "icon: no aerial colour here, StickyScrollIcon")
-		eq(s:cell(0, 6, true).bg, 0x303040, "text on the sticky background (NormalFloat's)")
+		eq({ nr.fg, bg(0, 2) }, { 0x777777, 0x202020 }, "line number: its colour, on the editor's background")
+		for col = 4, 6 do
+			eq(s:cell(0, col, true).bg, 0x303040, "the icon and a space each side on its background " .. col)
+		end
+		local icon = s:cell(0, 5, true)
+		eq({ icon.text, icon.fg }, { FN, 0x8080ff }, "icon: no aerial colour here, StickyScrollIcon's")
+		eq(bg(0, 7), 0x202020, "then a space on the line's background")
+		eq(bg(0, 10), 0x202020, "text: the editor's background, as in the window")
 		local last = s:cell(1, 30, true)
-		eq({ last.bg, last.attrs.underline }, { 0x303040, nil }, "the last row: same background, no shadow")
-		eq(s:cell(2, 6, true).bg ~= 0x303040, true, "the text below: the editor's (Normal's: the default)")
+		eq({ last.bg, last.attrs.underline }, { 0x003300, nil }, "a diff line: its diff colour, no shadow")
+		eq(s:cell(1, 5, true).bg, 0x303040, "its icon: on the icons' background")
 		s:lua("vim.wo.relativenumber = true")
 		s:lua("require('sticky_scroll').request(vim.api.nvim_get_current_win())")
-		eq(s:line(0):sub(1, 4 + #FN + 15), " 43 " .. FN .. " function M.f1(", "relative to the cursor line (46)")
-		eq(s:line(1):sub(1, 4 + #KW + 12), " 10 " .. KW .. "   if t then", "second")
+		starts(s:line(0), " 43  " .. FN .. "  function M.f1(", "relative to the cursor line (46)")
+		starts(s:line(1), " 10  " .. KW .. "    if t then", "second")
 		s:lua("require('sticky_scroll').setup({ icons = false })")
 		s:lua("require('sticky_scroll').request(vim.api.nvim_get_current_win())")
-		eq(s:line(0):sub(1, 18), " 43 function M.f1(", "icons = false: none, the text where the window has it")
+		starts(s:line(0), " 43 function M.f1(", "icons = false: none, the text where the window has it")
 	end)
 	s:close()
 	assert(ok, err)
 end)
 
-test("icons: a fold's node type as a kind; aerial's icon and colour when it is loaded", function()
-	local kinds = {}
-	for _, t in ipairs({
-		"function_declaration",
-		"method_definition",
-		"class_definition",
-		"if_statement",
-		"for_in_statement",
-		"table_constructor",
-		"section",
-		"arguments",
-	}) do
-		kinds[#kinds + 1] = model.kind_of(t) or false
+test(
+	"icons: a fold's node type as a kind; aerial's icon and colour when it is loaded, on the icons' background",
+	function()
+		local kinds = {}
+		for _, t in ipairs({
+			"function_declaration",
+			"method_definition",
+			"class_definition",
+			"if_statement",
+			"for_in_statement",
+			"table_constructor",
+			"section",
+			"arguments",
+		}) do
+			kinds[#kinds + 1] = model.kind_of(t) or false
+		end
+		eq(kinds, { "Function", "Method", "Class", "Keyword", "Keyword", "Object", "Interface", false }, "node types")
+		local buf = lua_buf()
+		local win = api.nvim_get_current_win()
+		local saved = package.loaded["aerial.config"]
+		package.loaded["aerial.config"] = {
+			icons = {},
+			get_icon = function(_, kind)
+				return "<" .. kind .. "> "
+			end,
+		}
+		api.nvim_set_hl(0, "AerialFunctionIcon", { fg = "#00ff00" })
+		top_at(40)
+		local st = ss._wins[win]
+		eq(vim.wo[st.floats[1]].statuscolumn, "%#StickyScrollIconFunction# <Function> %* ", "aerial's icon, its group")
+		eq(
+			vim.wo[st.floats[2]].statuscolumn,
+			"%#StickyScrollIconOther# <Keyword>  %* ",
+			"no AerialKeywordIcon: StickyScrollIcon's colour; padded to the widest icon, so the texts line up"
+		)
+		local function hl(name)
+			local h = api.nvim_get_hl(0, { name = name })
+			return { h.fg, h.bg }
+		end
+		-- the colour of the kind on StickyScrollIconBackground's background
+		api.nvim_set_hl(0, "StickyScrollIcon", { fg = "#8080ff" })
+		api.nvim_set_hl(0, "StickyScrollIconBackground", { bg = "#123456" })
+		vim.cmd("doautocmd ColorScheme")
+		eq({ hl("StickyScrollIconFunction"), hl("StickyScrollIconOther") }, {
+			{ 0x00ff00, 0x123456 },
+			{ 0x8080ff, 0x123456 },
+		}, "made again on ColorScheme")
+		-- a ColorScheme handler after the plugin's sets the background: taken once they all ran
+		local au = api.nvim_create_autocmd("ColorScheme", {
+			callback = function()
+				api.nvim_set_hl(0, "StickyScrollIconBackground", { bg = "#654321" })
+			end,
+		})
+		vim.cmd("doautocmd ColorScheme")
+		vim.wait(50, function()
+			return hl("StickyScrollIconOther")[2] == 0x654321
+		end)
+		eq(hl("StickyScrollIconOther"), { 0x8080ff, 0x654321 }, "a later handler's background")
+		api.nvim_del_autocmd(au)
+		api.nvim_set_hl(0, "StickyScrollIconBackground", { link = "NormalFloat" })
+		api.nvim_set_hl(0, "StickyScrollIcon", { link = "Comment" })
+		vim.cmd("doautocmd ColorScheme")
+		package.loaded["aerial.config"] = saved
+		api.nvim_set_hl(0, "AerialFunctionIcon", {})
+		vim.cmd("bwipeout! " .. buf)
 	end
-	eq(kinds, { "Function", "Method", "Class", "Keyword", "Keyword", "Object", "Interface", false }, "node types")
-	local buf = lua_buf()
-	local win = api.nvim_get_current_win()
-	local saved = package.loaded["aerial.config"]
-	package.loaded["aerial.config"] = {
-		icons = {},
-		get_icon = function(_, kind)
-			return "<" .. kind .. "> "
-		end,
-	}
-	api.nvim_set_hl(0, "AerialFunctionIcon", { fg = "#00ff00" })
-	top_at(40)
-	local st = ss._wins[win]
-	eq(vim.wo[st.floats[1]].statuscolumn, "%#AerialFunctionIcon#<Function>%* ", "aerial's icon and its colour group")
-	eq(
-		vim.wo[st.floats[2]].statuscolumn,
-		"%#StickyScrollIcon#<Keyword>%*  ",
-		"no AerialKeywordIcon: StickyScrollIcon; padded to the widest icon, so the texts line up"
-	)
-	package.loaded["aerial.config"] = saved
-	api.nvim_set_hl(0, "AerialFunctionIcon", {})
-	vim.cmd("bwipeout! " .. buf)
-end)
+)
 
 test("floats: listed per window, User StickyScrollFloats when they change", function()
 	local buf = lua_buf()
@@ -683,9 +734,9 @@ test("mouse: click, line number, Shift / Ctrl+click, other buttons, drag, double
 			end
 		end
 		s:lua("return at(40, 46)")
-		eq(s:line(0):sub(1, 4 + #FN + 16), "  3 " .. FN .. " function M.f1()", "sticky line on row 0")
+		starts(s:line(0), "  3  " .. FN .. "  function M.f1()", "sticky line on row 0")
 		-- a click on "M" of line 3: the cursor goes there, out from under the sticky lines
-		click(0, 15)
+		click(0, 17)
 		local st = poll(s, "return state()", moved(46))
 		eq(st.cur, { 3, 9 }, "the clicked character")
 		eq(st.row, st.n, "right below the sticky lines (VS Code: the least scroll)")
@@ -702,14 +753,14 @@ test("mouse: click, line number, Shift / Ctrl+click, other buttons, drag, double
 		eq(st.cur, { 36, 2 }, "line 36, first non-blank")
 		-- the icon: as the line number
 		s:lua("return at(40, 46)")
-		click(1, 4)
+		click(1, 5)
 		st = poll(s, "return state()", moved(46))
 		eq(st.cur, { 36, 2 }, "the icon: first non-blank")
 		-- Shift+click: the scope's end (VS Code: its last line before the closing one)
 		s:lua("return at(40, 46)")
 		-- (each step clicks its own column: Neovim counts clicks on one spot within
 		-- 'mousetime' as double / triple clicks)
-		click(0, 14, "S")
+		click(0, 16, "S")
 		st = poll(s, "return state()", moved(46))
 		eq(st.cur, { 57, 2 }, "function f1's last inner line")
 		-- Ctrl+click: the definition of what is clicked (<C-]> through 'tagfunc')
@@ -719,34 +770,34 @@ test("mouse: click, line number, Shift / Ctrl+click, other buttons, drag, double
 			vim.bo.tagfunc = "v:lua.TF"
 			return at(40, 46)
 		]])
-		click(0, 17, "C")
+		click(0, 19, "C")
 		st = poll(s, "return state()", moved(46))
 		eq(st.cur, { 3, 11 }, "on f1")
 		eq(s:lua("return _G.asked"), "f1", "asked for the word clicked")
 		-- right button: nothing (it would act on the hidden text)
 		s:lua("return at(40, 46)")
-		click(0, 18, "", "right")
+		click(0, 20, "", "right")
 		vim.wait(100)
 		eq(s:lua("return state()").cur, { 46, 0 }, "right click: cursor stays")
 		eq(s:lua("return vim.fn.pumvisible()"), 0, "no popup menu")
 		-- a drag from a sticky line: the click only, no Visual selection
 		s:lua("return at(40, 46)")
-		s:request("nvim_input_mouse", "left", "press", "", 0, 0, 19)
+		s:request("nvim_input_mouse", "left", "press", "", 0, 0, 21)
 		s:request("nvim_input_mouse", "left", "drag", "", 0, 10, 20)
 		s:request("nvim_input_mouse", "left", "release", "", 0, 10, 20)
 		st = poll(s, "return state()", moved(46))
 		eq({ st.cur[1], st.mode }, { 3, "n" }, "jumped, no Visual mode")
 		-- a double click: one jump, no word selected
 		s:lua("return at(40, 46)")
-		click(0, 20)
-		click(0, 20)
+		click(0, 22)
+		click(0, 22)
 		vim.wait(100)
 		st = poll(s, "return state()", moved(46))
 		eq({ st.cur[1], st.mode }, { 3, "n" }, "double click: jumped, normal mode")
 		-- insert mode: the cursor goes there, still inserting
 		s:lua("at(40, 46) vim.cmd('startinsert')")
 		vim.wait(50)
-		click(0, 16)
+		click(0, 18)
 		st = poll(s, "return state()", moved(46))
 		eq({ st.cur, st.mode }, { { 3, 10 }, "i" }, "insert mode kept")
 		s:lua("vim.cmd('stopinsert')")
@@ -791,12 +842,12 @@ test("screen: under a winbar, on the first text rows; a click there hits them", 
 		]],
 			lua_lines()
 		)
-		eq(s:line(0):sub(1, 3), "BAR", "winbar row")
-		eq(s:line(1, true):sub(1, 4 + #FN + 16), "  3 " .. FN .. " function M.f1()", "first sticky line right under it")
-		eq(s:line(2, true):sub(1, 4 + #KW + 12), " 36 " .. KW .. "   if t then", "second")
-		eq(s:line(3, true):sub(1, 4), " 42 ", "then the text (40, 41 under them)")
-		s:request("nvim_input_mouse", "left", "press", "", 0, 2, 11)
-		s:request("nvim_input_mouse", "left", "release", "", 0, 2, 11)
+		starts(s:line(0), "BAR", "winbar row")
+		starts(s:line(1, true), "  3  " .. FN .. "  function M.f1()", "first sticky line right under it")
+		starts(s:line(2, true), " 36  " .. KW .. "    if t then", "second")
+		starts(s:line(3, true), " 42 ", "then the text (40, 41 under them)")
+		s:request("nvim_input_mouse", "left", "press", "", 0, 2, 13)
+		s:request("nvim_input_mouse", "left", "release", "", 0, 2, 13)
 		local cur
 		for _ = 1, 100 do
 			cur = s:lua("return vim.api.nvim_win_get_cursor(0)")
@@ -836,9 +887,9 @@ test("a window's own 'statuscolumn': the sticky line shows what it shows for tha
 		local l0 = s:line(0)
 		eq(l0:sub(1, 2), "6 ", "line 3's own column text (3 * 2)")
 		eq(l0:sub(textoff, textoff), ":", "right-aligned part at the gutter's end")
-		eq(l0:sub(textoff + 1, textoff + #FN + 9), FN .. " function", "the icon, then the text")
+		eq(l0:sub(textoff + 1, textoff + #FN + 11), " " .. FN .. "  function", "the icon, then the text")
 		eq(s:cell(0, 0, true).fg, 0xff0000, "its highlight")
-		eq(s:line(1, true):sub(1, 3), "72 ", "line 36")
+		starts(s:line(1, true), "72 ", "line 36")
 	end)
 	s:close()
 	assert(ok, err)

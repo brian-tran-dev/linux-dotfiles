@@ -4,7 +4,7 @@ VS Code's sticky scroll: the first lines of the scopes the view is inside (funct
 
 - [scopes.md](scopes.md) — where scopes come from: aerial's outline, treesitter folds, indentation (VS Code's three models, in its order), and their kinds.
 - [behavior.md](behavior.md) — which lines stick and when, the cursor never under them, which windows (diff-view panes included), `<leader>gh` and its picker, the mouse, `:StickyScrollToggle`, `<leader>th`, options, what differs from VS Code.
-- [rendering.md](rendering.md) — one-row floats showing the buffer itself, the gutter and line numbers (a window's own `statuscolumn` too), the kind icons, the background and hover colours, what each event costs, the API for other plugins.
+- [rendering.md](rendering.md) — one-row floats showing the buffer itself, the gutter and line numbers (a window's own `statuscolumn` too), the kind icons on their background, the hover colour, what each event costs, the API for other plugins.
 
 Files:
 - `lua/sticky_scroll/init.lua` — windows, floats, events, the cursor rule, the jump key and the mouse, commands' functions.

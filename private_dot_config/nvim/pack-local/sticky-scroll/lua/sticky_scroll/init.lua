@@ -70,15 +70,54 @@ end
 -- Colours (specs/rendering.md)
 ----------------------------------------------------------------------------------------
 
+-- An icon's group: the colour of its kind (aerial's, else StickyScrollIcon's) on the
+-- icons' background. A highlight group has no "this one's colour on that one's
+-- background", so one is made for each colour used, and made again with the colours.
+local badges = {} ---@type table<string, string> colour group -> its group on the background
+local BADGE_PAD = 1 -- a space each side of an icon, on its background too
+
+local function badge_define(src, name)
+	local f = api.nvim_get_hl(0, { name = src, link = false })
+	local b = api.nvim_get_hl(0, { name = "StickyScrollIconBackground", link = false })
+	api.nvim_set_hl(0, name, {
+		fg = f.fg,
+		ctermfg = f.ctermfg,
+		bold = f.bold,
+		italic = f.italic,
+		bg = b.bg,
+		ctermbg = b.ctermbg,
+	})
+end
+
+local function badge(src)
+	local name = badges[src]
+	if not name then
+		-- AerialFunctionIcon -> StickyScrollIconFunction; StickyScrollIcon -> ...IconOther
+		name = "StickyScrollIcon" .. (src:match("^Aerial(%w+)Icon$") or "Other")
+		badges[src] = name
+		badge_define(src, name)
+	end
+	return name
+end
+
+local function badges_refresh()
+	for src, name in pairs(badges) do
+		badge_define(src, name)
+	end
+end
+
 local function hl_refresh()
-	-- a background of their own (VS Code's editorStickyScroll.background is the editor's,
-	-- with a shadow under the last line; here no shadow, a different background instead)
-	api.nvim_set_hl(0, "StickyScroll", { link = "NormalFloat", default = true })
+	-- the editor's background (VS Code's editorStickyScroll.background), with no shadow
+	-- under the last line; a line's own highlights (diff colours) show as in the window
+	api.nvim_set_hl(0, "StickyScroll", { link = "Normal", default = true })
 	api.nvim_set_hl(0, "StickyScrollLineNumber", { link = "LineNr", default = true })
 	-- VS Code's editorStickyScrollHover; CursorLine here
 	api.nvim_set_hl(0, "StickyScrollHover", { link = "CursorLine", default = true })
 	-- icons of kinds aerial has no colour for, and of plain blocks
 	api.nvim_set_hl(0, "StickyScrollIcon", { link = "Comment", default = true })
+	-- the icons' own background: only the icon stands apart from the line
+	api.nvim_set_hl(0, "StickyScrollIconBackground", { link = "NormalFloat", default = true })
+	badges_refresh()
 end
 
 ----------------------------------------------------------------------------------------
@@ -298,7 +337,17 @@ local function gutter_text(win, g, line, cur, icon, iw)
 		out = string.rep(" ", t)
 	end
 	if icon then
-		out = out .. "%#" .. icon[2] .. "#" .. esc(icon[1]) .. "%*" .. string.rep(" ", iw - icon[3])
+		-- the icon on its background, padded to the widest, then a space
+		local pad = string.rep(" ", BADGE_PAD)
+		out = out
+			.. "%#"
+			.. badge(icon[2])
+			.. "#"
+			.. pad
+			.. esc(icon[1])
+			.. string.rep(" ", iw - icon[3] - 2 * BADGE_PAD - 1)
+			.. pad
+			.. "%* "
 	end
 	return out
 end
@@ -326,14 +375,15 @@ local function draw(st, win, info, view, lines, kinds)
 	local g = gutter(win, info)
 	local cur = g.rel and api.nvim_win_get_cursor(win)[1] or nil
 	local width = info.width
-	-- icons: one column for all, as wide as the widest and a space, so the texts line up
+	-- icons: one column for all, as wide as the widest (on their background) and a
+	-- space, so the texts line up
 	local icons, iw = {}, 0
 	if g.icons then
 		for i = 1, n do
 			local text, grp = icon_for(buf, kinds and kinds[i] or false)
 			local w = vim.fn.strdisplaywidth(text)
 			icons[i] = { text, grp, w }
-			iw = math.max(iw, w + 1)
+			iw = math.max(iw, w + 2 * BADGE_PAD + 1)
 		end
 	end
 	for i = 1, n do
@@ -740,6 +790,8 @@ local function install()
 	end)
 	au("ColorScheme", function()
 		hl_refresh()
+		-- again once every ColorScheme handler has set its colours (the icons' background)
+		vim.schedule(badges_refresh)
 		request_tab()
 	end)
 	au({ "BufWipeout", "BufDelete" }, function(args)
