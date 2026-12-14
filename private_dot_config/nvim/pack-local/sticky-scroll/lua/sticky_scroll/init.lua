@@ -61,9 +61,25 @@ end
 local WHL = whl("StickyScroll", "StickyScrollLineNumber")
 local WHL_HOVER = whl("StickyScrollHover", "StickyScrollLineNumber")
 
+-- `w:sticky_scroll_plain`: groups drawn without their colours on the window's sticky
+-- lines (diff-view's diff colours), mapped to an empty group
+local function plain_whl(win)
+	local groups = vim.w[win].sticky_scroll_plain
+	if type(groups) ~= "table" then
+		return ""
+	end
+	local out = {}
+	for _, g in ipairs(groups) do
+		if type(g) == "string" and g:match("^[%w_.@-]+$") then
+			out[#out + 1] = "," .. g .. ":StickyScrollPlain"
+		end
+	end
+	return table.concat(out)
+end
+
 -- the one under the mouse, else plain
 local function whl_for(st, i)
-	return st.hover == i and WHL_HOVER or WHL
+	return (st.hover == i and WHL_HOVER or WHL) .. (st.plain or "")
 end
 
 ----------------------------------------------------------------------------------------
@@ -115,6 +131,8 @@ local function hl_refresh()
 	api.nvim_set_hl(0, "StickyScrollHover", { link = "CursorLine", default = true })
 	-- icons of kinds aerial has no colour for, and of plain blocks
 	api.nvim_set_hl(0, "StickyScrollIcon", { link = "Comment", default = true })
+	-- empty: what `w:sticky_scroll_plain` groups are drawn with
+	api.nvim_set_hl(0, "StickyScrollPlain", {})
 	-- the icons' own background: only the icon stands apart from the line
 	api.nvim_set_hl(0, "StickyScrollIconBackground", { link = "NormalFloat", default = true })
 	badges_refresh()
@@ -352,6 +370,14 @@ local function gutter_text(win, g, line, cur, icon, iw)
 	return out
 end
 
+-- a new 'winhighlight' is not drawn until the window is (hover, w:sticky_scroll_plain)
+local function set_whl(f, h)
+	busy = true
+	vim.wo[f].winhighlight = h
+	busy = false
+	pcall(api.nvim__redraw, { win = f, valid = false })
+end
+
 local function apply_gutter(f, g)
 	local wo = vim.wo[f]
 	busy = true
@@ -375,6 +401,7 @@ local function draw(st, win, info, view, lines, kinds)
 	local g = gutter(win, info)
 	local cur = g.rel and api.nvim_win_get_cursor(win)[1] or nil
 	local width = info.width
+	st.plain = plain_whl(win)
 	-- icons: one column for all, as wide as the widest (on their background) and a
 	-- space, so the texts line up
 	local icons, iw = {}, 0
@@ -428,9 +455,7 @@ local function draw(st, win, info, view, lines, kinds)
 		end
 		local h = whl_for(st, i)
 		if fs.whl ~= h then
-			busy = true
-			vim.wo[f].winhighlight = h
-			busy = false
+			set_whl(f, h)
 			fs.whl = h
 		end
 	end
@@ -453,9 +478,7 @@ local function refresh_whl(st)
 		local fs = st.fs[i]
 		local h = whl_for(st, i)
 		if fs and fs.whl ~= h and api.nvim_win_is_valid(f) then
-			busy = true
-			vim.wo[f].winhighlight = h
-			busy = false
+			set_whl(f, h)
 			fs.whl = h
 		end
 	end

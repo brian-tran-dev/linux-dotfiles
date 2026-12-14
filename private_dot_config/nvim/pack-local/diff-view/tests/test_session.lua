@@ -107,6 +107,8 @@ H.test("start a commit session", function()
 	H.check("main winbar", vim.wo[rt.layout:panes()[1]].winbar:find("[2]", 1, true) ~= nil)
 	H.check("sticky scroll lines on panes", vim.w[rt.layout:panes()[1]].sticky_scroll == true)
 	H.check("from treesitter folds on every pane", vim.deep_equal(vim.w[rt.layout:panes()[1]].sticky_scroll_models, { "folds", "indent" }))
+	local plain = vim.w[rt.layout:panes()[1]].sticky_scroll_plain or {}
+	H.check("no diff colours on the sticky lines", vim.tbl_contains(plain, "DiffViewAdd") and vim.tbl_contains(plain, "DiffViewDeleteNr"), plain)
 	H.check("<C-s> on side menu", keys.has(rt.tv.buf, "n", "<C-s>"))
 	H.check("panel keys on side menu", keys.has(rt.tv.buf, "n", "<leader>2"))
 end)

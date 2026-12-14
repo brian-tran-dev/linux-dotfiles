@@ -14,7 +14,8 @@ local free_ns, ns_count = {}, 0
 local scoped = {} ---@type table<integer, integer[]> namespace -> the windows it is scoped to
 
 -- The windows plus their sticky-scroll floats (pack-local/sticky-scroll): a sticky line
--- shows the pane's line with the pane's colours (syntax painted here, diff colours).
+-- shows the pane's line with its syntax colours (painted here); the diff colours are
+-- drawn plain there (layout's w:sticky_scroll_plain).
 local function with_sticky(wins)
 	local ss = package.loaded["sticky_scroll"]
 	if not (type(ss) == "table" and ss.floats) then

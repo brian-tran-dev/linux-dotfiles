@@ -111,8 +111,10 @@ end
 function L:pane_options(win, shape)
 	vim.w[win].scrollbar = true -- show the scrollbar (pack-local/scrollbar) on diff panes
 	-- sticky scope lines (pack-local/sticky-scroll) on diff panes too, although their
-	-- buffers are scratch buffers; diffctl.scope gives them the pane's colours
+	-- buffers are scratch buffers; diffctl.scope gives them the pane's syntax colours,
+	-- the diff colours stay off them (the editor's background, as on other files)
 	vim.w[win].sticky_scroll = true
+	vim.w[win].sticky_scroll_plain = require("diff_view.highlights").line_groups
 	-- scopes from treesitter folds on every pane: the old sides are scratch buffers aerial
 	-- has no symbols for, and both sides of a diff should stick alike
 	vim.w[win].sticky_scroll_models = { "folds", "indent" }

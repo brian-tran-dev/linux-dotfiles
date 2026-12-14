@@ -21,9 +21,10 @@
 ## Which windows
 - Normal (not floating) windows with a file or help buffer (`buftype` "" or "help").
 - Not: floats, terminals, `nofile` buffers (pickers, trees, scratch buffers), the dashboards in `exclude_filetypes`.
-- diff-view's diff panes do get them (`w:sticky_scroll = true`, though their buffers are scratch buffers): below the pane's title, each pane on its own (the two sides of a side-by-side diff can show different lines, as their scopes differ). The floats take the pane's diff and syntax colours (diff-view scopes its window namespaces to them too).
+- diff-view's diff panes do get them (`w:sticky_scroll = true`, though their buffers are scratch buffers): below the pane's title, each pane on its own (the two sides of a side-by-side diff can show different lines, as their scopes differ). The floats take the pane's syntax colours (diff-view scopes its window namespaces to them too), not its diff colours (`w:sticky_scroll_plain`, rendering.md "Colours").
 - `vim.w[win].sticky_scroll = false` or `vim.b[buf].sticky_scroll = false` turns it off for one window or buffer; `vim.w[win].sticky_scroll = true` turns it on for a normal window that would not get it.
 - `vim.w[win].sticky_scroll_models` sets the model order for one window (diff-view: `{ "folds", "indent" }`, so both sides of a diff use the same kind of scopes; aerial has no symbols for the old side's scratch buffer).
+- `vim.w[win].sticky_scroll_plain`: highlight groups drawn without their colours on that window's sticky lines (diff-view: its diff colours; rendering.md "Colours").
 - Windows of other tabs are drawn when their tab is entered.
 
 ## Jump to a sticky line

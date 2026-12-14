@@ -22,7 +22,8 @@
 
 ## Colours
 - `StickyScroll`: the sticky lines' background, text and gutter (links `Normal`): the editor's, as VS Code's `editorStickyScroll.background`. Deviation: no shadow under the last line (user's choice).
-- A line's own highlights stay over it, as in the window (diff-view's added / changed line colours, search matches). User's choice: a background of the sticky lines' own (tried 2026-12-14) covered the diff colours; only the icons have one.
+- A line's own highlights stay over it, as in the window (syntax, search matches), except the groups in `vim.w[win].sticky_scroll_plain` (a list of group names), which the floats draw without colours (mapped to the empty `StickyScrollPlain` in their `winhighlight`). diff-view lists its diff, conflict and mark colours there: a diff line's sticky line is on the editor's background like any other (user's choice, 2026-12-15: only the icons have a background of their own; a background for the whole sticky line, tried 2026-12-14, was dropped).
+- A float is redrawn when its `winhighlight` changes (hover, `w:sticky_scroll_plain`): Neovim does not redraw it for that alone.
 - `StickyScrollLineNumber` (links `LineNr`): its colour; the background is the float's (Neovim combines the column's groups with it).
 - `StickyScrollIconBackground` (links `NormalFloat`): the icons' background; this config sets `#211f21` (darker than the text). `StickyScrollIcon` (links `Comment`): the colour of icons with no `Aerial<Kind>Icon`.
 - A statuscolumn group can't take one group's colour on another's background, so the plugin makes `StickyScrollIcon<Kind>` (`StickyScrollIconOther` for `StickyScrollIcon`) from the two, for each colour in use; again on `ColorScheme`, and once more after the other `ColorScheme` handlers ran (one that sets the background, like this config's).

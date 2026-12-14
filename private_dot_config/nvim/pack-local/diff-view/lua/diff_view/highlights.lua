@@ -128,6 +128,24 @@ function M.apply()
 	set("DiffViewPanelNumber", { link = "Title" })
 end
 
+-- The groups that colour a pane's lines and numbers (diff, conflict, marks, the other
+-- side's cursor): drawn without their colours on the pane's sticky lines
+-- (pack-local/sticky-scroll's w:sticky_scroll_plain), which keep the editor's background.
+M.line_groups = {
+	"DiffViewAdd",
+	"DiffViewAddText",
+	"DiffViewDelete",
+	"DiffViewDeleteText",
+	"DiffViewDeleteNr",
+	"DiffViewCursorMirror",
+	"DiffViewOurs",
+	"DiffViewTheirs",
+	"DiffViewBase",
+	"DiffViewMarker",
+	"DiffViewMarked",
+	"DiffViewMarkedPartial",
+}
+
 local group
 function M.setup()
 	M.apply()

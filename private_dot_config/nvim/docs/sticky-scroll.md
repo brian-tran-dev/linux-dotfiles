@@ -4,10 +4,10 @@ pack-local/sticky-scroll (own plugin; details: [../pack-local/sticky-scroll/spec
 
 ## What it shows
 - VS Code's sticky scroll: while you scroll through a function, class, heading or block, its first line stays at the top of the window, one row per level (up to 5, and never more than a quarter of the window). A scope's line goes away when its closing line comes up to it.
-- The lines are the buffer itself, highlighted as the text (treesitter, LSP, md-render) on the editor's background (a diff line keeps its diff colour), with the window's line numbers (relative ones too, or the window's own number column), then an icon for the line's kind (function, method, class, heading, `if` / `for` blocks, ...) as the breadcrumb shows it. Only the icon has a background of its own (`#211f21`, darker than the text).
+- The lines are the buffer itself, highlighted as the text (treesitter, LSP, md-render) on the editor's background (in a diff, without the green / red of added / deleted lines), with the window's line numbers (relative ones too, or the window's own number column), then an icon for the line's kind (function, method, class, heading, `if` / `for` blocks, ...) as the breadcrumb shows it. Only the icon has a background of its own (`#211f21`, darker than the text).
 - Scopes come from aerial's symbols (the ones the breadcrumb shows: functions, methods, classes, markdown headings, ...), else treesitter's folds, else indentation. `:StickyScrollInfo` says which.
 - The cursor is never left under them: scrolling (wheel, CTRL-E, CTRL-D, `<C-j>`) moves it down below them, `k` / jumps scroll the view up instead, `zt` puts the line right below them.
-- File and help windows, and diff-view's diff panes (below the pane's title, with the diff colours; each side of a side-by-side diff on its own). Not floats, terminals, pickers, trees or dashboards.
+- File and help windows, and diff-view's diff panes (below the pane's title, with the syntax colours but not the diff colours; each side of a side-by-side diff on its own). Not floats, terminals, pickers, trees or dashboards.
 
 ## Keys and commands
 - `<leader>th` / `:StickyScrollToggle`: off everywhere, or on again.
