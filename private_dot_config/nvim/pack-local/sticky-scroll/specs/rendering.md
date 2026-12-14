@@ -8,13 +8,22 @@
 - Floats are reused (moved, re-pointed); a window closing closes its floats first (Neovim 0.12 crashes drawing a float tied to a closed window). A float closed by someone else (`:only`, `:fclose!`) is opened again.
 
 ## Gutter
-- As wide as the window's (`textoff`): its line numbers when the window shows numbers (`number`, with `numberwidth` so the digits line up; a gutter wider than 20 is padded with a fold column), else blank.
-- Relative numbers (`relativenumber`): the distance to the cursor line, as the window shows it (VS Code's relative mode), via a one-line `statuscolumn`.
-- A window with its own `statuscolumn` (diff-view's single view shows old and new numbers): the window's column evaluated for that line (`nvim_eval_statusline` with `use_statuscol_lnum`), with its colours, set on the float as fixed text, padded to the window's width.
+- The float's whole column before the text is its `statuscolumn`, set as fixed text per line (numbers off: Neovim still draws it, as wide as its text). Then the icon.
+- First as wide as the window's gutter (`textoff`): its line number right-aligned with a space after, as Neovim draws the number column, when the window shows numbers; else blank.
+- Relative numbers (`relativenumber`): the distance to the cursor line, as the window shows it (VS Code's relative mode).
+- A window with its own `statuscolumn` (diff-view's single view shows old and new numbers): the window's column evaluated for that line (`nvim_eval_statusline` with `use_statuscol_lnum`), with its colours, padded to the window's width.
+
+## Icons
+- Before the text, the icon of the line's kind (`icons = true`, the default): aerial's icon for it (`require("aerial.config").get_icon`; lspkind's codicons in this config), in aerial's colour group `Aerial<Kind>Icon`, as the statusline breadcrumb shows them. Not VS Code's (its sticky lines have no icons).
+- The kind: from aerial's symbol (outline model); from the fold's treesitter node type (folds model: functions, methods, classes, structs, interfaces, enums, modules, tables / objects, arrays, markdown sections as aerial's heading kind, control flow such as `if` / `for` / `while` as `Keyword`); none for indentation scopes and other blocks (codicon symbol-misc, `StickyScrollIcon`).
+- Before aerial has loaded its config (it loads on first use), the same codicons from the plugin's own table; a kind with no `Aerial<Kind>Icon` group uses `StickyScrollIcon`.
+- One icon column for all the window's sticky lines: as wide as the widest icon and a space, so their texts start in one column. The texts sit that many cells right of the same text in the window.
+- A click on the icon acts as one on the line number.
 
 ## Colours
-- `StickyScroll` (text background, links `Normal`: VS Code's `editorStickyScroll.background` is the editor's), `StickyScrollLineNumber` (links `LineNr`).
-- The last sticky line has VS Code's shadow under it, as an underline the width of the window (text and gutter): `StickyScrollShadow`'s foreground, `#000000` on dark backgrounds, `#dddddd` on light (VS Code's `scrollbar.shadow`). `StickyScrollBottom` / `StickyScrollLineNumberBottom` / `StickyScrollHoverBottom` are copies of the groups above plus the underline: made again on `ColorScheme` and whenever a source group changed (checked before each draw; a config sets `LineNr` after the plugins load, without a `ColorScheme`).
+- `StickyScroll`: the sticky lines' background, text and gutter (links `NormalFloat`). Deviation: VS Code's `editorStickyScroll.background` is the editor's, with a shadow under the last line; here a background of their own and no shadow (user's choice). This config sets `#211f21` (darker than the text, apart from the cursor line and diff-view's title bar).
+- `StickyScrollLineNumber` (links `LineNr`), `StickyScrollIcon` (links `Comment`): their colours; the background is the float's (Neovim combines the column's groups with it).
+- A line's own highlights stay over it (diff-view's added / changed line colours, search matches).
 - `StickyScrollHover` (links `CursorLine`): the line under the mouse (VS Code's `editorStickyScrollHover`).
 - All `default` links: a theme or the user can set them.
 

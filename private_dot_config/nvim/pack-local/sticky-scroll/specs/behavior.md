@@ -27,14 +27,14 @@
 - Windows of other tabs are drawn when their tab is entered.
 
 ## Jump to a sticky line
-- `<leader>gh` (`require("sticky_scroll").focus()`): no sticky lines, nothing happens; one, the cursor goes there at once; several, a picker (`vim.ui.select`, snacks in this config) asks which, listing them top to bottom with their line numbers, indented by depth. Cancelling leaves the cursor where it was.
+- `<leader>gh` (`require("sticky_scroll").focus()`): no sticky lines, nothing happens; one, the cursor goes there at once; several, a picker (`vim.ui.select`, snacks in this config) asks which, listing them top to bottom with their line numbers and icons, indented by depth. Cancelling leaves the cursor where it was.
 - Deviation: VS Code's Focus Sticky Scroll highlights the lines themselves and moves with the arrows; a picker was asked for instead.
 - A jump leaves a jumplist entry and puts the cursor on the line's first non-blank. A line above the view comes in right below the sticky lines (VS Code reveals it with the least scroll; Neovim alone would centre a far one).
 
 ## Mouse
 - VS Code's rules (stickyScrollController), for clicks on a sticky line:
   - Left click on the text: the cursor goes to the clicked character of that line.
-  - Left click on the line numbers: the line's first non-blank (VS Code: column 1).
+  - Left click on the line numbers or the icon: the line's first non-blank (VS Code: column 1).
   - Shift+click: the scope's last line before its end (VS Code's `_endLineNumbers`), centred if it was out of view.
   - Ctrl+click: to the clicked character, then go to definition (`CTRL-]`, the window's `tagfunc`: LSP here); an error is shown as one line.
 - Other buttons, double clicks, drags and releases that start on a sticky line are swallowed (VS Code: the sticky widget eats them), so the text under it is not touched.
@@ -45,10 +45,12 @@
 ## Commands, keys, options
 - `:StickyScrollToggle` / `<leader>th`: off everywhere, or on again.
 - `:StickyScrollInfo`: on or off, and for the current window the lines shown and the model they came from.
-- `require("sticky_scroll").setup({ enabled = true, max_lines = 5, models = { "outline", "folds", "indent" }, exclude_filetypes = { "alpha", "dashboard", "snacks_dashboard", "ministarter", "starter" } })`.
+- `require("sticky_scroll").setup({ enabled = true, max_lines = 5, models = { "outline", "folds", "indent" }, exclude_filetypes = { "alpha", "dashboard", "snacks_dashboard", "ministarter", "starter" }, icons = true })`.
 
 ## Not copied from VS Code
 - Ctrl+hover underlining of definitions (only the Ctrl+click jump).
+- The shadow under the last line, and the editor's background: a background of their own instead (rendering.md "Colours").
+- Added: an icon for each line's kind (rendering.md "Icons").
 - The partial push of the last line by pixels (whole rows here).
 - The `scrollWithEditor` option (sticky lines always follow horizontal scrolling).
 - The keyboard focus mode (a picker instead, see "Jump to a sticky line").

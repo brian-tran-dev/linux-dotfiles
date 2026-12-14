@@ -19,6 +19,8 @@ local defaults = {
 	models = { "outline", "folds", "indent" },
 	--- file windows of these filetypes get no sticky lines
 	exclude_filetypes = { "alpha", "dashboard", "snacks_dashboard", "ministarter", "starter" },
+	--- an icon for each line's kind (function, class, heading, ...) before its text
+	icons = true,
 }
 M.options = vim.deepcopy(defaults)
 
@@ -57,16 +59,11 @@ local function whl(text, nr)
 	}, ",")
 end
 local WHL = whl("StickyScroll", "StickyScrollLineNumber")
-local WHL_BOTTOM = whl("StickyScrollBottom", "StickyScrollLineNumberBottom")
-local WHL_HOVER = whl("StickyScrollHover", "StickyScrollHover")
-local WHL_HOVER_BOTTOM = whl("StickyScrollHoverBottom", "StickyScrollHoverBottom")
+local WHL_HOVER = whl("StickyScrollHover", "StickyScrollLineNumber")
 
--- the one under the mouse, else plain; the last one keeps the shadow under it
-local function whl_for(st, i, n)
-	if st.hover == i then
-		return i == n and WHL_HOVER_BOTTOM or WHL_HOVER
-	end
-	return i == n and WHL_BOTTOM or WHL
+-- the one under the mouse, else plain
+local function whl_for(st, i)
+	return st.hover == i and WHL_HOVER or WHL
 end
 
 ----------------------------------------------------------------------------------------
@@ -74,51 +71,59 @@ end
 ----------------------------------------------------------------------------------------
 
 local function hl_refresh()
-	api.nvim_set_hl(0, "StickyScroll", { link = "Normal", default = true })
+	-- a background of their own (VS Code's editorStickyScroll.background is the editor's,
+	-- with a shadow under the last line; here no shadow, a different background instead)
+	api.nvim_set_hl(0, "StickyScroll", { link = "NormalFloat", default = true })
 	api.nvim_set_hl(0, "StickyScrollLineNumber", { link = "LineNr", default = true })
 	-- VS Code's editorStickyScrollHover; CursorLine here
 	api.nvim_set_hl(0, "StickyScrollHover", { link = "CursorLine", default = true })
-	-- VS Code's editorStickyScroll.shadow (scrollbar.shadow): #000000 dark, #dddddd light
-	api.nvim_set_hl(0, "StickyScrollShadow", {
-		fg = vim.o.background == "light" and "#dddddd" or "#000000",
-		default = true,
-	})
+	-- icons of kinds aerial has no colour for, and of plain blocks
+	api.nvim_set_hl(0, "StickyScrollIcon", { link = "Comment", default = true })
 end
 
--- The last line's groups are copies of the others with the shadow underline: made
--- again whenever those change (a theme, or the config's own highlights set after this
--- plugin loaded), checked on every draw.
-local SOURCES = { "StickyScroll", "StickyScrollLineNumber", "StickyScrollHover", "StickyScrollShadow" }
-local derived_key
-local function hl_sync()
-	local parts = {}
-	for i, name in ipairs(SOURCES) do
-		local a = api.nvim_get_hl(0, { name = name, link = false })
-		parts[i] = table.concat({
-			a.fg or "",
-			a.bg or "",
-			a.sp or "",
-			a.bold and "b" or "",
-			a.italic and "i" or "",
-			a.reverse and "r" or "",
-			a.underline and "u" or "",
-		}, ",")
+----------------------------------------------------------------------------------------
+-- Icons: each line's kind as the breadcrumb shows it (aerial's icons and colours)
+----------------------------------------------------------------------------------------
+
+-- VS Code's codicons, as aerial gives them here (through lspkind); used without aerial
+local ICONS = {
+	Function = "\u{eabe}",
+	Method = "\u{ea8c}",
+	Constructor = "\u{eaf8}",
+	Class = "\u{eb5b}",
+	Struct = "\u{ea91}",
+	Interface = "\u{eb61}",
+	Enum = "\u{ea95}",
+	Module = "\u{ea8b}",
+	Namespace = "\u{ea8b}",
+	Package = "\u{eb29}",
+	Object = "\u{eabc}",
+	Array = "\u{ea8a}",
+	Keyword = "\u{eb62}",
+}
+local OTHER = "\u{eb63}" -- codicon symbol-misc: a scope of no known kind
+
+---@param kind string|false
+---@return string icon, string group
+local function icon_for(buf, kind)
+	if not kind then
+		return OTHER, "StickyScrollIcon"
 	end
-	local key = table.concat(parts, "|")
-	if key == derived_key then
-		return
+	-- aerial's config loads on its first use: until then, the same icons from here
+	local cfg = package.loaded["aerial.config"]
+	local icon
+	if cfg and cfg.icons and cfg.get_icon then
+		local ok, got = pcall(cfg.get_icon, buf, kind, false)
+		icon = ok and type(got) == "string" and vim.trim(got) or nil
 	end
-	derived_key = key
-	local shadow = api.nvim_get_hl(0, { name = "StickyScrollShadow", link = false }).fg
-	local function bottom(name, from)
-		local a = api.nvim_get_hl(0, { name = from, link = false })
-		a.underline, a.sp = true, shadow
-		a.default = nil
-		api.nvim_set_hl(0, name, a)
+	if not icon or icon == "" then
+		icon = ICONS[kind] or OTHER
 	end
-	bottom("StickyScrollBottom", "StickyScroll")
-	bottom("StickyScrollLineNumberBottom", "StickyScrollLineNumber")
-	bottom("StickyScrollHoverBottom", "StickyScrollHover")
+	local grp = "Aerial" .. kind .. "Icon"
+	if vim.fn.hlexists(grp) == 0 then
+		grp = "StickyScrollIcon"
+	end
+	return icon, grp
 end
 
 ----------------------------------------------------------------------------------------
@@ -247,14 +252,7 @@ local function gutter(win, info)
 		rel = wo.relativenumber,
 		stc = stc ~= "" and stc or nil,
 		conceal = wo.conceallevel,
-		key = info.textoff
-			.. ":"
-			.. tostring(wo.number)
-			.. tostring(wo.relativenumber)
-			.. ":"
-			.. wo.conceallevel
-			.. ":"
-			.. stc,
+		icons = M.options.icons,
 	}
 end
 
@@ -284,36 +282,40 @@ local function stc_text(win, g, line)
 	return table.concat(out)
 end
 
+-- The float's column before the text, as fixed text: the window's gutter for `line`
+-- (its 'statuscolumn', its number right-aligned as Neovim draws it, or blank), then
+-- `icon` ({ text, group }) padded to `iw` cells.
+local function gutter_text(win, g, line, cur, icon, iw)
+	local t = g.textoff
+	local out
+	if g.stc then
+		out = stc_text(win, g, line)
+	elseif g.num and t >= 1 then
+		-- relative numbers count from the window's cursor line (VS Code's relative mode)
+		local n = tostring(g.rel and cur and math.abs(line - cur) or line)
+		out = "%#StickyScrollLineNumber#" .. string.rep(" ", math.max(0, t - 1 - #n)) .. n .. " "
+	else
+		out = string.rep(" ", t)
+	end
+	if icon then
+		out = out .. "%#" .. icon[2] .. "#" .. esc(icon[1]) .. "%*" .. string.rep(" ", iw - icon[3])
+	end
+	return out
+end
+
 local function apply_gutter(f, g)
 	local wo = vim.wo[f]
 	busy = true
-	local t = g.textoff
-	if (g.num or g.stc) and t >= 1 then
-		wo.number = true
-		wo.relativenumber = false
-		wo.numberwidth = math.min(t, 20)
-		wo.foldcolumn = t > 20 and tostring(math.min(t - 20, 9)) or "0"
-	else
-		wo.number = false
-		wo.relativenumber = false
-		wo.foldcolumn = tostring(math.min(t, 9))
-	end
-	wo.statuscolumn = ""
+	-- the whole column is the float's 'statuscolumn' (drawn with numbers off too, as
+	-- wide as its text)
+	wo.number = false
+	wo.relativenumber = false
+	wo.foldcolumn = "0"
 	wo.conceallevel = g.conceal
 	busy = false
 end
 
--- Relative numbers count from the window's cursor line (VS Code's relative mode).
-local function rel_number(f, line, cur)
-	busy = true
-	vim.wo[f].statuscolumn = "%=" .. math.abs(line - cur) .. " "
-	busy = false
-end
-
-local function draw(st, win, info, view, lines)
-	if lines[1] then
-		hl_sync()
-	end
+local function draw(st, win, info, view, lines, kinds)
 	local before = table.concat(st.floats, ",")
 	local n = #lines
 	local buf = info.bufnr
@@ -324,6 +326,16 @@ local function draw(st, win, info, view, lines)
 	local g = gutter(win, info)
 	local cur = g.rel and api.nvim_win_get_cursor(win)[1] or nil
 	local width = info.width
+	-- icons: one column for all, as wide as the widest and a space, so the texts line up
+	local icons, iw = {}, 0
+	if g.icons then
+		for i = 1, n do
+			local text, grp = icon_for(buf, kinds and kinds[i] or false)
+			local w = vim.fn.strdisplaywidth(text)
+			icons[i] = { text, grp, w }
+			iw = math.max(iw, w + 1)
+		end
+	end
 	for i = 1, n do
 		local f, fs = st.floats[i], st.fs[i]
 		if f and not (api.nvim_win_is_valid(f) and fs and fs.buf == buf) then
@@ -349,27 +361,22 @@ local function draw(st, win, info, view, lines)
 			busy = false
 			fs.row, fs.width = row, width
 		end
-		if fs.gkey ~= g.key then
+		if fs.conceal ~= g.conceal then
 			apply_gutter(f, g)
-			fs.gkey, fs.rel, fs.stc = g.key, nil, nil
+			fs.conceal = g.conceal
 		end
 		if fs.line ~= lines[i] or fs.leftcol ~= leftcol then
 			show_line(f, lines[i], leftcol)
 			fs.line, fs.leftcol = lines[i], leftcol
 		end
-		if g.stc then
-			local text = stc_text(win, g, lines[i])
-			if fs.stc ~= text then
-				busy = true
-				vim.wo[f].statuscolumn = text
-				busy = false
-				fs.stc = text
-			end
-		elseif g.rel and g.num and fs.rel ~= math.abs(lines[i] - cur) then
-			rel_number(f, lines[i], cur)
-			fs.rel = math.abs(lines[i] - cur)
+		local text = gutter_text(win, g, lines[i], cur, icons[i], iw)
+		if fs.stc ~= text then
+			busy = true
+			vim.wo[f].statuscolumn = text
+			busy = false
+			fs.stc = text
 		end
-		local h = whl_for(st, i, n)
+		local h = whl_for(st, i)
 		if fs.whl ~= h then
 			busy = true
 			vim.wo[f].winhighlight = h
@@ -383,7 +390,8 @@ local function draw(st, win, info, view, lines)
 		row = info.winrow + (info.winbar or 0),
 		col = info.wincol,
 		width = width,
-		textoff = info.textoff,
+		-- where the text starts in the floats
+		textoff = info.textoff + iw,
 	}
 	if table.concat(st.floats, ",") ~= before then
 		announce(win)
@@ -393,7 +401,7 @@ end
 local function refresh_whl(st)
 	for i, f in ipairs(st.floats) do
 		local fs = st.fs[i]
-		local h = whl_for(st, i, st.n)
+		local h = whl_for(st, i)
 		if fs and fs.whl ~= h and api.nvim_win_is_valid(f) then
 			busy = true
 			vim.wo[f].winhighlight = h
@@ -469,8 +477,8 @@ local function compute(win, info, view, max)
 		end
 		return th(win, { start_row = top - 1, end_row = l - 1 }).all - off
 	end
-	local lines, ends = state.pick(kept, top_of, bottom_of, max)
-	return lines, ends, name
+	local lines, ends, kinds = state.pick(kept, top_of, bottom_of, max)
+	return lines, ends, kinds, name
 end
 
 local function render(win)
@@ -494,16 +502,16 @@ local function render(win)
 	end
 	local view = api.nvim_win_call(win, vim.fn.winsaveview)
 	local max = math.min(M.options.max_lines, math.floor(info.height * 0.25 + 0.5))
-	local lines, ends, name = {}, {}, nil
+	local lines, ends, kinds, name = {}, {}, {}, nil
 	if max >= 1 then
 		api.nvim_win_call(win, function()
-			lines, ends, name = compute(win, info, view, max)
+			lines, ends, kinds, name = compute(win, info, view, max)
 		end)
 	end
 	st.model = name
-	st.ends = ends
+	st.ends, st.kinds = ends, kinds
 	st.top = info.topline
-	draw(st, win, info, view, lines)
+	draw(st, win, info, view, lines, kinds)
 end
 
 ----------------------------------------------------------------------------------------
@@ -732,7 +740,6 @@ local function install()
 	end)
 	au("ColorScheme", function()
 		hl_refresh()
-		hl_sync()
 		request_tab()
 	end)
 	au({ "BufWipeout", "BufDelete" }, function(args)
@@ -790,7 +797,8 @@ function M.focus()
 	local items = {}
 	for i, l in ipairs(lines) do
 		local text = vim.trim(api.nvim_buf_get_lines(buf, l - 1, l, false)[1] or "")
-		items[i] = { line = l, text = ("%" .. w .. "d  %s%s"):format(l, string.rep("  ", i - 1), text) }
+		local icon = M.options.icons and (icon_for(buf, st.kinds and st.kinds[i] or false) .. " ") or ""
+		items[i] = { line = l, text = ("%" .. w .. "d  %s%s%s"):format(l, string.rep("  ", i - 1), icon, text) }
 	end
 	vim.ui.select(items, {
 		prompt = "Sticky header",

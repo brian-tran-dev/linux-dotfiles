@@ -1,7 +1,8 @@
 -- Scopes for the sticky header (specs/scopes.md): VS Code's three models, tried in
 -- its order: the outline (aerial's symbols: LSP, treesitter or markdown), syntax folds
 -- (treesitter's folds query), indentation. An element is { s = first line, e = last
--- line, c = children sorted by start, the longer first }. Lines are 1-based.
+-- line, c = children sorted by start, the longer first, k = its kind (LSP symbol kind
+-- name, for its icon; nil for a plain block) }. Lines are 1-based.
 local api = vim.api
 
 local M = {}
@@ -41,7 +42,7 @@ local function from_symbol(it, prev)
 		end
 	end
 	table.sort(kids, cmp)
-	return { s = name_line(it), e = it.end_lnum or it.lnum, c = kids }
+	return { s = name_line(it), e = it.end_lnum or it.lnum, c = kids, k = it.kind }
 end
 
 ---@return table|nil root
@@ -73,6 +74,63 @@ end
 -- starts a full parse.
 ----------------------------------------------------------------------------------------
 
+-- A fold's node type as an LSP symbol kind (aerial's names), first match; control flow
+-- as Keyword; other blocks have none.
+local KINDS = {
+	{ "^table", "Object" }, -- before "constructor": Lua's table_constructor
+	{ "method", "Method" },
+	{ "constructor", "Constructor" },
+	{ "function", "Function" },
+	{ "lambda", "Function" },
+	{ "closure", "Function" },
+	{ "func_literal", "Function" },
+	{ "class", "Class" },
+	{ "struct", "Struct" },
+	{ "interface", "Interface" },
+	{ "trait", "Interface" },
+	{ "protocol", "Interface" },
+	{ "enum", "Enum" },
+	{ "impl", "Class" },
+	{ "namespace", "Namespace" },
+	{ "module", "Module" },
+	{ "^mod_", "Module" },
+	{ "package", "Package" },
+	{ "section", "Interface" }, -- markdown headings, as aerial names them
+	{ "heading", "Interface" },
+	-- control flow: aerial's Keyword icon
+	{ "^if", "Keyword" },
+	{ "^else", "Keyword" },
+	{ "elif", "Keyword" },
+	{ "^for", "Keyword" },
+	{ "while", "Keyword" },
+	{ "loop", "Keyword" },
+	{ "repeat", "Keyword" },
+	{ "^do_", "Keyword" },
+	{ "switch", "Keyword" },
+	{ "^match", "Keyword" },
+	{ "^case", "Keyword" },
+	{ "^try", "Keyword" },
+	{ "catch", "Keyword" },
+	{ "except", "Keyword" },
+	{ "^with", "Keyword" },
+	{ "table", "Object" },
+	{ "object", "Object" },
+	{ "dictionary", "Object" },
+	{ "hash", "Object" },
+	{ "array", "Array" },
+}
+
+---@param ntype string treesitter node type
+---@return string|nil
+function M.kind_of(ntype)
+	for _, k in ipairs(KINDS) do
+		if ntype:find(k[1]) then
+			return k[2]
+		end
+	end
+	return nil
+end
+
 ---@param lo integer first line of interest
 ---@param hi integer last line of interest
 ---@return table|nil root
@@ -94,7 +152,7 @@ function M.folds(buf, lo, hi)
 	if not tree then
 		return nil
 	end
-	local ends = {}
+	local ends, types = {}, {}
 	for id, node in query:iter_captures(tree:root(), buf, lo - 1, hi) do
 		if query.captures[id] == "fold" then
 			local sr, _, er, ec = node:range()
@@ -103,13 +161,13 @@ function M.folds(buf, lo, hi)
 			end
 			local s, e = sr + 1, er + 1
 			if e > s and (ends[s] or 0) < e then
-				ends[s] = e
+				ends[s], types[s] = e, node:type()
 			end
 		end
 	end
 	local list = {}
 	for s, e in pairs(ends) do
-		list[#list + 1] = { s = s, e = e, c = {} }
+		list[#list + 1] = { s = s, e = e, c = {}, k = M.kind_of(types[s]) }
 	end
 	table.sort(list, cmp)
 	local root = { c = {} }

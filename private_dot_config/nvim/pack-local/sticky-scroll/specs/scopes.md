@@ -3,6 +3,7 @@
 ## Models
 - Tried in VS Code's order (`defaultModel = outlineModel`), the first one with any scope for the buffer wins: `models = { "outline", "folds", "indent" }`.
 - `:StickyScrollInfo` says which one the current window uses.
+- Each scope carries a kind for its icon (rendering.md "Icons"): aerial's symbol kind, the fold's node type mapped to one, none from indentation.
 
 ## Outline (VS Code's outline model)
 - aerial's symbol tree for the buffer (`require("aerial.data").get(buf).items`): LSP document symbols, else aerial's treesitter / markdown backends. Only the kinds aerial keeps (its `filter_kind`, by default classes, constructors, enums, functions, interfaces, modules, methods, structs; markdown headings), the same as the breadcrumb.

@@ -20,8 +20,9 @@ local function last_at_or_before(c, line)
 	return idx
 end
 
---- Scopes around the lines `first`..`last` in view, depth first: { s, e, d } where
---- `e` is the line before the element's end (its closing line) and `d` the slot.
+--- Scopes around the lines `first`..`last` in view, depth first: { s, e, d, k } where
+--- `e` is the line before the element's end (its closing line), `d` the slot and `k`
+--- the element's kind.
 ---@param root table element tree (model.lua)
 ---@param nlines integer lines in the buffer
 function M.candidates(root, first, last, nlines)
@@ -39,7 +40,7 @@ function M.candidates(root, first, last, nlines)
 			-- the buffer (one past the end allowed: indentation regions ending at it)
 			if e and e > s + 1 and first <= e + 1 and s - 1 <= last and s ~= prev and s >= 1 and e <= nlines + 1 then
 				prev = s
-				out[#out + 1] = { s = s, e = e - 1, d = depth }
+				out[#out + 1] = { s = s, e = e - 1, d = depth, k = ch.k }
 				walk(ch, depth + 1, s)
 			end
 		end
@@ -54,23 +55,24 @@ end
 ---@param top_of fun(line: integer): integer screen row of the line's first row (< 0 above the view)
 ---@param bottom_of fun(line: integer): integer screen row just below the line's last row
 ---@param max integer
----@return integer[] lines, integer[] ends each scope's last line before its end
+---@return integer[] lines, integer[] ends each scope's last line before its end, (string|false)[] kinds
 function M.pick(cands, top_of, bottom_of, max)
-	local lines, ends = {}, {}
+	local lines, ends, kinds = {}, {}, {}
 	if max < 1 then
-		return lines, ends
+		return lines, ends, kinds
 	end
 	for _, c in ipairs(cands) do
 		local d = c.d
 		if d == #lines and d > top_of(c.s) and d < bottom_of(c.e) then
 			lines[#lines + 1] = c.s
 			ends[#ends + 1] = c.e
+			kinds[#kinds + 1] = c.k or false
 			if #lines == max then
 				break
 			end
 		end
 	end
-	return lines, ends
+	return lines, ends, kinds
 end
 
 return M
