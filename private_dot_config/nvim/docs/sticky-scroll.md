@@ -4,7 +4,7 @@ pack-local/sticky-scroll (own plugin; details: [../pack-local/sticky-scroll/spec
 
 ## What it shows
 - VS Code's sticky scroll: while you scroll through a function, class, heading or block, its first line stays at the top of the window, one row per level (up to 5, and never more than a quarter of the window). A scope's line goes away when its closing line comes up to it.
-- The lines are the buffer itself, highlighted as the text (treesitter, LSP, md-render) on the editor's background (in a diff, without the green / red of added / deleted lines), with the window's line numbers (relative ones too, or the window's own number column), then an icon for the line's kind (function, method, class, heading, `if` / `for` blocks, ...) as the breadcrumb shows it. Only the icon has a background of its own (`#211f21`, darker than the text).
+- The lines are the buffer itself, highlighted as the text (treesitter, LSP, md-render) on the editor's background (in a diff, without the green / red of added / deleted lines), with the window's line numbers (relative ones too, or the window's own number column), all in bold: that sets them apart from the text below. No icons (the plugin's `icons = true` would put each line's kind icon before it).
 - Scopes come from aerial's symbols (the ones the breadcrumb shows: functions, methods, classes, markdown headings, ...), else treesitter's folds, else indentation. `:StickyScrollInfo` says which.
 - The cursor is never left under them: scrolling (wheel, CTRL-E, CTRL-D, `<C-j>`) moves it down below them, `k` / jumps scroll the view up instead, `zt` puts the line right below them.
 - File and help windows, and diff-view's diff panes (below the pane's title, with the syntax colours but not the diff colours; each side of a side-by-side diff on its own). Not floats, terminals, pickers, trees or dashboards.
@@ -21,5 +21,5 @@ pack-local/sticky-scroll (own plugin; details: [../pack-local/sticky-scroll/spec
 - Hover highlight only with `:set mousemoveevent` (off in this config).
 
 ## Config
-- `lua/plugins/sticky-scroll.lua`: `require("sticky_scroll").setup({ enabled = true, max_lines = 5, icons = true })`, and the icons' background colour. Options: `models`, `exclude_filetypes`. `vim.b.sticky_scroll = false` / `vim.w.sticky_scroll = false` turns it off for a buffer / window.
-- Colours: `StickyScroll` (the lines: the editor's), `StickyScrollLineNumber`, `StickyScrollIconBackground` (behind the icons), `StickyScrollIcon` (blocks with no kind; kinds use aerial's `Aerial<Kind>Icon`), `StickyScrollHover`.
+- `lua/plugins/sticky-scroll.lua`: `require("sticky_scroll").setup({ enabled = true, max_lines = 5, icons = false })`, and `StickyScroll` set to bold. Options: `models`, `exclude_filetypes`. `vim.b.sticky_scroll = false` / `vim.w.sticky_scroll = false` turns it off for a buffer / window.
+- Colours: `StickyScroll` (the lines: the editor's colours; bold here), `StickyScrollLineNumber`, `StickyScrollHover`; with icons on, `StickyScrollIconBackground` and `StickyScrollIcon`.

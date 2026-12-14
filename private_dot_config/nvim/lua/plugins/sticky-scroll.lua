@@ -7,19 +7,18 @@ require("config.pack").add_local("sticky-scroll")
 require("sticky_scroll").setup({
 	enabled = true,
 	max_lines = 5,
-	icons = true, -- aerial's icon for each line's kind, as in the breadcrumb
+	icons = false, -- no kind icons: the lines stand apart by a bolder font instead
 })
 
--- The lines keep the editor's background (and a diff line its diff colour); only the
--- icons get one of their own.
+-- The lines in bold, on the editor's background (a diff line without its diff colour).
 local function colors()
-	vim.api.nvim_set_hl(0, "StickyScrollIconBackground", { bg = "#211f21" })
+	vim.api.nvim_set_hl(0, "StickyScroll", { bold = true })
 end
 colors()
 vim.api.nvim_create_autocmd("ColorScheme", {
 	group = vim.api.nvim_create_augroup("config_sticky_scroll_colors", { clear = true }),
 	callback = colors,
-	desc = "sticky-scroll: the icons' background",
+	desc = "sticky-scroll: bold lines",
 })
 
 vim.keymap.set("n", "<leader>th", "<cmd>StickyScrollToggle<cr>", { desc = "Toggle sticky header" })
